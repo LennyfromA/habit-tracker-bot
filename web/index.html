@@ -3,16 +3,16 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <meta name="theme-color" content="#17212b">
+  <meta name="theme-color" content="#0f141c">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="DayPulse">
-  <title>Трекер Задач, Привычек и Здоровья</title>
+  <title>DayPulse — Задачи, Привычки и Здоровье</title>
   <link rel="manifest" href="/widget/assets/manifest.json">
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <link rel="stylesheet" href="/widget/assets/styles.css">
-  <script src="/widget/assets/app.js" defer></script>
+  <link rel="stylesheet" href="/widget/assets/styles.css?v=20261130c">
+  <script src="/widget/assets/app.js?v=20261130c" defer></script>
 </head>
 <body>
   <div id="app" class="app-container">
@@ -23,30 +23,40 @@
         <span id="header-date" class="header-date">Сегодня</span>
       </div>
       <div class="header-right">
-        <span id="sync-indicator" class="sync-dot" title="Синхронизировано с чатом"></span>
+        <span id="sync-indicator" class="sync-dot" title="Синхронизация с чатом"></span>
       </div>
     </header>
 
-    <!-- Exactly 5 Segmented Navigation Tabs (Anti-Bloat Principle) -->
-    <nav class="nav-bar">
+    <!-- Exactly 5 Segmented Navigation Tabs (Monochrome SVG Icons) -->
+    <nav class="nav-bar" aria-label="Навигация">
       <button type="button" class="nav-btn active" data-tab="tasks" id="tab-tasks">
-        <span class="nav-icon">✅</span>
+        <span class="nav-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+        </span>
         <span class="nav-label">Задачи</span>
       </button>
       <button type="button" class="nav-btn" data-tab="habits" id="tab-habits">
-        <span class="nav-icon">🌱</span>
+        <span class="nav-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2c.5 3.5-1.5 5.5-3.5 7.5C6.5 11.5 6 14 7.5 16.5A5.5 5.5 0 0 0 12 19a5.5 5.5 0 0 0 5.5-5.5c0-3-2-5.5-3.5-7-.5 1.5-1.5 2-2.5 2C11.5 6.5 12.5 4.5 12 2z"/></svg>
+        </span>
         <span class="nav-label">Привычки</span>
       </button>
       <button type="button" class="nav-btn" data-tab="health" id="tab-health">
-        <span class="nav-icon">🍏</span>
+        <span class="nav-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/><path d="M3.22 12H9.5l1.5-2.5L13 14l1.5-2H20.8"/></svg>
+        </span>
         <span class="nav-label">Здоровье</span>
       </button>
       <button type="button" class="nav-btn" data-tab="stats" id="tab-stats">
-        <span class="nav-icon">📊</span>
+        <span class="nav-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><rect x="7" y="10" width="3" height="7" rx="1"/><rect x="12" y="6" width="3" height="11" rx="1"/><rect x="17" y="13" width="3" height="4" rx="1"/></svg>
+        </span>
         <span class="nav-label">Итоги</span>
       </button>
       <button type="button" class="nav-btn" data-tab="settings" id="tab-settings">
-        <span class="nav-icon">⚙️</span>
+        <span class="nav-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </span>
         <span class="nav-label">Настройки</span>
       </button>
     </nav>
@@ -82,16 +92,30 @@
         <div class="focus-overlay-handle"></div>
         <div class="focus-overlay-header">
           <span class="focus-overlay-badge" id="focus-overlay-badge">Фокус</span>
-          <button type="button" class="focus-overlay-dismiss" id="focus-overlay-dismiss-btn">✕</button>
+          <button type="button" class="focus-overlay-dismiss" id="focus-overlay-dismiss-btn" aria-label="Закрыть">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+          </button>
         </div>
         <h2 class="focus-overlay-title" id="focus-overlay-title">Название</h2>
         <div class="focus-overlay-circle-wrap">
-          <div class="focus-overlay-timer" id="focus-overlay-timer">25:00</div>
-          <div class="focus-overlay-meta" id="focus-overlay-meta">Осталось из 25 мин</div>
+          <svg class="focus-overlay-svg" viewBox="0 0 200 200" aria-hidden="true">
+            <defs>
+              <linearGradient id="focusRingGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#4f8cff" />
+                <stop offset="100%" stop-color="#38bdf8" />
+              </linearGradient>
+            </defs>
+            <circle class="focus-ring-track" cx="100" cy="100" r="88"></circle>
+            <circle class="focus-ring-progress" id="focus-overlay-ring-progress" cx="100" cy="100" r="88" stroke-dasharray="552.92" stroke-dashoffset="0"></circle>
+          </svg>
+          <div class="focus-overlay-center">
+            <div class="focus-overlay-timer" id="focus-overlay-timer">25:00</div>
+            <div class="focus-overlay-meta" id="focus-overlay-meta">Осталось из 25 мин</div>
+          </div>
         </div>
         <div class="focus-overlay-controls">
-          <button type="button" class="btn-timer-ctrl" id="focus-ctrl-pause">⏸ Пауза</button>
-          <button type="button" class="btn-timer-ctrl" id="focus-ctrl-add10">+10 мин</button>
+          <button type="button" class="btn-timer-ctrl btn-secondary" id="focus-ctrl-pause">⏸ Пауза</button>
+          <button type="button" class="btn-timer-ctrl btn-secondary" id="focus-ctrl-add10">+10 мин</button>
           <button type="button" class="btn-timer-ctrl btn-danger" id="focus-ctrl-stop">⏹ Завершить</button>
         </div>
       </div>

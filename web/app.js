@@ -35,6 +35,7 @@
     quickTaskCustomDate: "", // 'YYYY-MM-DD'
     quickTaskCustomTime: "", // 'HH:MM'
     isDatePickerOpen: false,
+    isListPickerOpen: false,
     quickTaskEstimate: null, // 15, 25, 45, 60
     quickTaskListId: null,
     autoOpenFocusOverlay: false,
@@ -42,8 +43,86 @@
 
   const tg = window.Telegram?.WebApp;
 
+  // Apply Telegram theme colorScheme safely using actual bg luminance
+  function applyTelegramTheme() {
+    let scheme = "dark";
+    const bgHexParam = tg?.themeParams?.bg_color;
+    if (tg?.initData && typeof bgHexParam === "string" && /^#[0-9a-fA-F]{6}$/.test(bgHexParam)) {
+      const r = parseInt(bgHexParam.slice(1, 3), 16);
+      const g = parseInt(bgHexParam.slice(3, 5), 16);
+      const b = parseInt(bgHexParam.slice(5, 7), 16);
+      const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+      scheme = lum > 0.55 ? "light" : "dark";
+    }
+    document.documentElement.setAttribute("data-theme", scheme);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    const bgHex = scheme === "light" ? "#f1f4f9" : "#0f141c";
+    if (metaTheme) metaTheme.setAttribute("content", bgHex);
+    try {
+      if (tg?.setHeaderColor) tg.setHeaderColor(bgHex);
+      if (tg?.setBackgroundColor) tg.setBackgroundColor(bgHex);
+    } catch (_) {}
+  }
+
+  // Monochrome inline SVG icon registry (stroke 1.9px, crisp at 12-18px)
+  const ICONS = {
+    calendar: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
+    layers: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+    inbox: '<polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    clock: '<circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/>',
+    flame: '<path d="M12 2c.5 3.5-1.5 5.5-3.5 7.5C6.5 11.5 6 14 7.5 16.5A5.5 5.5 0 0 0 12 19a5.5 5.5 0 0 0 5.5-5.5c0-3-2-5.5-3.5-7-.5 1.5-1.5 2-2.5 2C11.5 6.5 12.5 4.5 12 2z"/>',
+    snowflake: '<path d="M12 2v20M2 12h20M4.93 4.93l14.14 14.14M19.07 4.93 4.93 19.07"/>',
+    trash: '<path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>',
+    check: '<polyline points="20 6 9 17 4 12"/>',
+    play: '<polygon points="6 4 20 12 6 20 6 4"/>',
+    pause: '<rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>',
+    stop: '<rect x="5" y="5" width="14" height="14" rx="2"/>',
+    droplet: '<path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/>',
+    undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v0a5.5 5.5 0 0 1-5.5 5.5H11"/>',
+    scale: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M8 10a4 4 0 0 1 8 0"/><path d="M12 10l2-2"/>',
+    close: '<path d="M18 6 6 18M6 6l12 12"/>',
+    repeat: '<polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/>',
+    chevronDown: '<path d="m6 9 6 6 6-6"/>',
+    chevronUp: '<path d="m18 15-6-6-6 6"/>',
+    edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
+    bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
+    target: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
+    alert: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4M12 17h.01"/>',
+    moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
+  };
+
+  function icon(name, cls = "ui-icon") {
+    const body = ICONS[name] || "";
+    const fillAttr = name === "play" ? 'fill="currentColor"' : 'fill="none"';
+    return `<svg class="${cls}" viewBox="0 0 24 24" ${fillAttr} stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+  }
+
+  // Format YYYY-MM-DD into compact Russian date ("Сегодня", "Завтра", "Вчера", "27 ноя")
+  function formatShortDate(dateStr, todayStr) {
+    if (!dateStr) return "";
+    if (todayStr && dateStr === todayStr) return "Сегодня";
+    if (todayStr) {
+      const base = new Date(`${todayStr}T00:00:00`);
+      const tom = new Date(base);
+      tom.setDate(tom.getDate() + 1);
+      const yest = new Date(base);
+      yest.setDate(yest.getDate() - 1);
+      const fmt = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      if (dateStr === fmt(tom)) return "Завтра";
+      if (dateStr === fmt(yest)) return "Вчера";
+    }
+    const parts = dateStr.split("-");
+    if (parts.length !== 3) return dateStr;
+    const months = ["янв", "фев", "мар", "апр", "май", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
+    const mIdx = parseInt(parts[1], 10) - 1;
+    const day = parseInt(parts[2], 10);
+    return `${day} ${months[mIdx] || parts[1]}`;
+  }
+
   // Initialize WebApp
   function initTelegram() {
+    applyTelegramTheme();
     if (tg) {
       tg.ready();
       tg.expand();
@@ -51,7 +130,7 @@
         tg.enableClosingConfirmation();
       }
       tg.onEvent("themeChanged", () => {
-        // Theme variables update automatically via CSS variables
+        applyTelegramTheme();
       });
     }
 
@@ -218,8 +297,12 @@
 
     titleEl.textContent = titles[state.activeTab] || "Задачи";
 
-    if (state.bootstrap) {
-      dateEl.textContent = `${state.bootstrap.local_date}`;
+    if (state.bootstrap?.local_date) {
+      const shortD = formatShortDate(state.bootstrap.local_date, state.bootstrap.local_date);
+      const parts = state.bootstrap.local_date.split("-");
+      const months = ["янв", "фев", "мар", "апр", "май", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
+      const humanD = parts.length === 3 ? `${parseInt(parts[2], 10)} ${months[parseInt(parts[1], 10) - 1] || parts[1]}` : state.bootstrap.local_date;
+      dateEl.textContent = shortD === "Сегодня" ? `Сегодня, ${humanD}` : humanD;
     }
   }
 
@@ -271,6 +354,7 @@
     const timer = state.bootstrap?.active_timer;
     if (!timer) {
       bar.classList.add("hidden");
+      document.body.classList.remove("has-active-timer");
       clearInterval(state.floatingTimerInterval);
       state.floatingTimerInterval = null;
       document.getElementById("focus-overlay")?.classList.add("hidden");
@@ -278,20 +362,26 @@
     }
 
     bar.classList.remove("hidden");
+    document.body.classList.add("has-active-timer");
     const titleEl = document.getElementById("focus-bar-title");
     const subEl = document.getElementById("focus-bar-sub");
     const dotEl = document.getElementById("focus-bar-dot");
     const timeEl = document.getElementById("focus-bar-time");
     const pauseBtn = document.getElementById("focus-bar-pause-btn");
+    const stopBtn = document.getElementById("focus-bar-stop-btn");
 
     const targetName = timer.target_name || timer.habit_name || "Фокус-сессия";
-    const targetType = timer.target_type === "task" ? "📌 Задача" : "🎯 Привычка";
-    const statusText = timer.is_paused ? "Пауза" : "В процессе";
+    const targetType = timer.target_type === "task" ? "Задача" : "Привычка";
+    const statusText = timer.is_paused ? "Пауза" : "В фокусе";
 
     if (titleEl) titleEl.textContent = targetName;
     if (subEl) subEl.textContent = `${targetType} · ${statusText}`;
     if (dotEl) dotEl.classList.toggle("paused", Boolean(timer.is_paused));
-    if (pauseBtn) pauseBtn.textContent = timer.is_paused ? "▶️" : "⏸";
+    if (pauseBtn) pauseBtn.innerHTML = timer.is_paused ? icon("play", "ui-icon-sm") : icon("pause", "ui-icon-sm");
+    if (stopBtn) stopBtn.innerHTML = icon("stop", "ui-icon-sm");
+
+    const ringEl = document.getElementById("focus-overlay-ring-progress");
+    const ringCircumference = 2 * Math.PI * 88; // r=88 -> 552.92
 
     clearInterval(state.floatingTimerInterval);
     function tick() {
@@ -299,7 +389,8 @@
       const elapsed = timer.is_paused
         ? (timer.elapsed_before_pause || 0)
         : (timer.elapsed_before_pause || 0) + Math.max(0, nowSec - timer.started_at);
-      const remaining = Math.max(0, timer.total_target_seconds - elapsed);
+      const totalTarget = Math.max(1, timer.total_target_seconds || 1);
+      const remaining = Math.max(0, totalTarget - elapsed);
       const mm = String(Math.floor(remaining / 60)).padStart(2, "0");
       const ss = String(remaining % 60).padStart(2, "0");
       const timeStr = `${mm}:${ss}`;
@@ -307,6 +398,13 @@
       if (timeEl) timeEl.textContent = timeStr;
       const overlayTimer = document.getElementById("focus-overlay-timer");
       if (overlayTimer) overlayTimer.textContent = timeStr;
+
+      if (ringEl) {
+        const progressRatio = Math.min(1, Math.max(0, remaining / totalTarget));
+        const offset = ringCircumference * (1 - progressRatio);
+        ringEl.style.strokeDasharray = `${ringCircumference.toFixed(2)}`;
+        ringEl.style.strokeDashoffset = `${offset.toFixed(2)}`;
+      }
 
       if (remaining <= 0 && !timer.is_paused) {
         clearInterval(state.floatingTimerInterval);
@@ -336,11 +434,13 @@
     const badgeEl = document.getElementById("focus-overlay-badge");
     const metaEl = document.getElementById("focus-overlay-meta");
     const pauseCtrl = document.getElementById("focus-ctrl-pause");
+    const stopCtrl = document.getElementById("focus-ctrl-stop");
 
     if (titleEl) titleEl.textContent = timer.target_name || timer.habit_name || "Фокус";
     if (badgeEl) badgeEl.textContent = timer.target_type === "task" ? "Задача" : "Привычка";
     if (metaEl) metaEl.textContent = `Цель: ${Math.round(timer.total_target_seconds / 60)} мин`;
-    if (pauseCtrl) pauseCtrl.textContent = timer.is_paused ? "▶️ Продолжить" : "⏸ Пауза";
+    if (pauseCtrl) pauseCtrl.innerHTML = timer.is_paused ? `${icon("play")} Продолжить` : `${icon("pause")} Пауза`;
+    if (stopCtrl) stopCtrl.innerHTML = `${icon("stop")} Завершить`;
   }
 
   function closeFocusOverlay() {
@@ -455,16 +555,18 @@
     const isAll = state.tasksFilter === "all";
     const isInbox = state.tasksFilter === "inbox";
 
+    const hasCustomLists = lists.some((l) => !l.is_inbox);
+
     let chipsHtml = `
-      <div class="task-chips-bar">
+      <div class="task-chips-bar ${hasCustomLists ? "has-custom-lists" : ""}">
         <button type="button" class="task-chip ${isToday ? "active" : ""}" data-filter="today">
-          📅 Сегодня <span class="task-chip-count">(${counts.today_total !== undefined ? counts.today_total : todayTasks.length})</span>
+          ${icon("calendar", "ui-icon-sm")} Сегодня <span class="task-chip-count">(${counts.today_total !== undefined ? counts.today_total : todayTasks.length})</span>
         </button>
         <button type="button" class="task-chip ${isAll ? "active" : ""}" data-filter="all">
-          📑 Все <span class="task-chip-count">(${counts.all_active || 0})</span>
+          ${icon("layers", "ui-icon-sm")} Все <span class="task-chip-count">(${counts.all_active || 0})</span>
         </button>
         <button type="button" class="task-chip ${isInbox ? "active" : ""}" data-filter="inbox">
-          📥 Входящие
+          ${icon("inbox", "ui-icon-sm")} Входящие
         </button>
     `;
 
@@ -479,8 +581,8 @@
     });
 
     chipsHtml += `
-        <button type="button" class="task-chip" id="btn-create-list" style="border-style:dashed;">
-          ➕ Список
+        <button type="button" class="task-chip task-chip-dashed" id="btn-create-list">
+          ${icon("plus", "ui-icon-sm")} Список
         </button>
       </div>
     `;
@@ -491,40 +593,39 @@
       overdueBannerHtml = `
         <div class="task-overdue-banner">
           <div class="task-overdue-text">
-            ⚠️ <b>Просрочено задач: ${overdueCount}</b>
+            ${icon("alert")} <span>Просрочено: <b>${overdueCount}</b></span>
           </div>
-          <button type="button" class="btn-defer-inline" id="btn-defer-overdue-tasks">Перенести на сегодня</button>
+          <button type="button" class="btn-defer-inline" id="btn-defer-overdue-tasks">На сегодня</button>
         </div>
       `;
     }
 
     function getDateLabel() {
-      if (state.quickTaskDateType === "none") return "📅 Без даты";
+      if (state.quickTaskDateType === "none") return "Без даты";
       if (state.quickTaskDateType === "today") {
-        return state.quickTaskCustomTime ? `📅 Сегодня, ${state.quickTaskCustomTime}` : "📅 Сегодня";
+        return state.quickTaskCustomTime ? `Сегодня, ${state.quickTaskCustomTime}` : "Сегодня";
       }
       if (state.quickTaskDateType === "tomorrow") {
-        return state.quickTaskCustomTime ? `📅 Завтра, ${state.quickTaskCustomTime}` : "📅 Завтра";
+        return state.quickTaskCustomTime ? `Завтра, ${state.quickTaskCustomTime}` : "Завтра";
       }
       if (state.quickTaskDateType === "custom" && state.quickTaskCustomDate) {
-        const parts = state.quickTaskCustomDate.split("-");
-        const formatted = `${parts[2]}.${parts[1]}`;
-        return state.quickTaskCustomTime ? `📅 ${formatted}, ${state.quickTaskCustomTime}` : `📅 ${formatted}`;
+        const formatted = formatShortDate(state.quickTaskCustomDate, state.bootstrap?.local_date);
+        return state.quickTaskCustomTime ? `${formatted}, ${state.quickTaskCustomTime}` : formatted;
       }
-      return "📅 Дата";
+      return "Дата";
     }
 
-    const estLabels = { 15: "⏱ 15м", 25: "⏱ 25м", 45: "⏱ 45м", 60: "⏱ 1ч", null: "⏱ Таймер" };
+    const estLabels = { 15: "15м", 25: "25м", 45: "45м", 60: "1ч", null: "Таймер" };
 
     const quickAddHtml = `
       <div class="task-quick-add-box">
         <div class="task-input-row">
-          <input type="text" class="task-quick-input" id="task-quick-title-input" placeholder="+ Новая задача (например: Позвонить врачу завтра 14:00 #здоровье 25m)" value="${escapeHtml(state.quickTaskDraftTitle || "")}" autocomplete="off">
-          <button type="button" class="btn-add-task" id="btn-submit-quick-task" title="Добавить">+</button>
+          <input type="text" class="task-quick-input" id="task-quick-title-input" placeholder="+ Новая задача..." value="${escapeHtml(state.quickTaskDraftTitle || "")}" autocomplete="off">
+          <button type="button" class="btn-add-task" id="btn-submit-quick-task" title="Добавить">${icon("plus", "ui-icon-lg")}</button>
         </div>
         <div class="task-add-chips-row">
           <button type="button" class="task-add-chip-btn ${state.quickTaskDateType !== "none" ? "selected" : ""}" id="chip-task-date">
-            ${escapeHtml(getDateLabel())} ▾
+            ${icon("calendar", "ui-icon-sm")} ${escapeHtml(getDateLabel())} ${icon("chevronDown", "ui-icon-sm")}
           </button>
 
           <!-- Native Date & Time Picker Popover -->
@@ -547,12 +648,31 @@
           </div>
 
           <button type="button" class="task-add-chip-btn ${state.quickTaskEstimate ? "selected" : ""}" id="chip-task-est">
-            ${estLabels[state.quickTaskEstimate] || "⏱ Таймер"}
+            ${icon("clock", "ui-icon-sm")} ${estLabels[state.quickTaskEstimate] || "Таймер"}
           </button>
-          <select class="form-input" id="quick-task-list-select" style="padding: 3px 6px; font-size: 0.75rem; border-radius: var(--radius-full); width: auto; max-width: 140px; height: 26px;">
-            <option value="">📥 Входящие</option>
-            ${lists.filter(l => !l.is_inbox).map(l => `<option value="${l.id}" ${state.quickTaskListId === l.id ? "selected" : ""}>${escapeHtml(l.icon || "📁")} ${escapeHtml(l.name)}</option>`).join("")}
-          </select>
+          ${(() => {
+            const activeList = lists.find((l) => !l.is_inbox && l.id === state.quickTaskListId);
+            const listLabel = activeList ? `${activeList.icon || ""} ${activeList.name}`.trim() : "Входящие";
+            return `
+              <button type="button" class="task-add-chip-btn ${activeList ? "selected" : ""}" id="chip-task-list">
+                ${icon("inbox", "ui-icon-sm")} ${escapeHtml(listLabel)} ${icon("chevronDown", "ui-icon-sm")}
+              </button>
+              <div class="task-list-popover ${state.isListPickerOpen ? "" : "hidden"}" id="task-list-popover">
+                <button type="button" class="btn-list-option ${!state.quickTaskListId ? "active" : ""}" data-list-option="">
+                  ${icon("inbox", "ui-icon-sm")} Входящие
+                </button>
+                ${lists
+                  .filter((l) => !l.is_inbox)
+                  .map(
+                    (l) => `
+                  <button type="button" class="btn-list-option ${state.quickTaskListId === l.id ? "active" : ""}" data-list-option="${l.id}">
+                    <span>${escapeHtml(l.icon || "📁")}</span> ${escapeHtml(l.name)}
+                  </button>`
+                  )
+                  .join("")}
+              </div>
+            `;
+          })()}
         </div>
       </div>
     `;
@@ -565,10 +685,10 @@
     let tasksListHtml = "";
     if (!tasksToRender || tasksToRender.length === 0) {
       tasksListHtml = `
-        <div style="text-align:center; padding: 40px 16px; color: var(--hint);">
-          <span style="font-size: 2.2rem; display:block; margin-bottom:8px;">🎉</span>
-          <p style="font-weight:600; color:var(--text);">Все задачи выполнены!</p>
-          <p style="font-size:0.8rem; margin-top:4px;">Добавьте новую задачу в поле выше или через бота /t</p>
+        <div class="empty-state-box">
+          <span class="empty-state-icon">🎉</span>
+          <p class="empty-state-title">Все задачи выполнены!</p>
+          <p class="empty-state-sub">Добавьте новую задачу в поле выше или командой /t в чате бота</p>
         </div>
       `;
     } else {
@@ -584,35 +704,35 @@
           const isOverdue = Boolean(t.is_overdue) && !isComp;
           const isDueToday = t.due_date === state.bootstrap.local_date;
           const cls = isOverdue ? "overdue" : (isDueToday ? "today" : "");
-          const dLabel = isDueToday ? "Сегодня" : t.due_date;
-          metaHtml += `<span class="task-meta-pill ${cls}">📅 ${escapeHtml(dLabel)}</span>`;
+          const dLabel = formatShortDate(t.due_date, state.bootstrap.local_date);
+          metaHtml += `<span class="task-meta-pill ${cls}">${icon("calendar", "ui-icon-sm")} ${escapeHtml(dLabel)}</span>`;
         }
         if (t.due_time) {
-          metaHtml += `<span class="task-meta-pill">⏰ ${escapeHtml(t.due_time)}</span>`;
+          metaHtml += `<span class="task-meta-pill">${icon("clock", "ui-icon-sm")} ${escapeHtml(t.due_time)}</span>`;
         }
         if (t.estimated_minutes) {
-          metaHtml += `<span class="task-meta-pill">⏱ ${t.estimated_minutes}м</span>`;
+          metaHtml += `<span class="task-meta-pill">${icon("clock", "ui-icon-sm")} ${t.estimated_minutes}м</span>`;
         }
         if (t.spent_minutes > 0) {
-          metaHtml += `<span class="task-meta-pill" style="color:var(--success);">🔥 ${t.spent_minutes}м</span>`;
+          metaHtml += `<span class="task-meta-pill spent">${icon("flame", "ui-icon-sm")} ${t.spent_minutes}м</span>`;
         }
         if (t.list_name && !t.is_inbox) {
-          metaHtml += `<span class="task-meta-pill">${escapeHtml(t.list_icon || "📁")} ${escapeHtml(t.list_name)}</span>`;
+          metaHtml += `<span class="task-meta-pill">${escapeHtml(t.list_icon || "")} ${escapeHtml(t.list_name)}</span>`;
         }
         if (t.recurrence && t.recurrence !== "none") {
-          metaHtml += `<span class="task-meta-pill">🔄</span>`;
+          metaHtml += `<span class="task-meta-pill" title="Повторяющаяся">${icon("repeat", "ui-icon-sm")}</span>`;
         }
 
         let subtasksBadgeHtml = "";
         if (subtasks.length > 0) {
           subtasksBadgeHtml = `
             <button type="button" class="task-subtasks-toggle" data-task-id="${t.id}">
-              ${isExpanded ? "▲" : "▼"} ${subCompletedCount}/${subtasks.length} подзадач
+              ${icon(isExpanded ? "chevronUp" : "chevronDown", "ui-icon-sm")} ${subCompletedCount}/${subtasks.length} подзадач
             </button>
           `;
         } else {
           subtasksBadgeHtml = `
-            <button type="button" class="task-subtasks-toggle" data-task-id="${t.id}" style="color:var(--hint); font-weight:normal;">
+            <button type="button" class="task-subtasks-toggle empty" data-task-id="${t.id}">
               + подзадача
             </button>
           `;
@@ -626,7 +746,7 @@
                 <div class="subtask-item-row">
                   <span class="subtask-checkbox ${s.is_completed ? "checked" : ""}" data-subtask-id="${s.id}" data-task-id="${t.id}"></span>
                   <span class="subtask-title-text ${s.is_completed ? "completed" : ""}">${escapeHtml(s.title)}</span>
-                  <button type="button" class="btn-subtask-del" data-subtask-del="${s.id}" data-task-id="${t.id}" title="Удалить">✕</button>
+                  <button type="button" class="btn-subtask-del" data-subtask-del="${s.id}" data-task-id="${t.id}" title="Удалить">${icon("close", "ui-icon-sm")}</button>
                 </div>
               `).join("")}
               <div class="subtask-add-row">
@@ -648,8 +768,8 @@
                 </div>
               </div>
               <div class="task-actions-col">
-                ${(!isComp && t.estimated_minutes) ? `<button type="button" class="btn-task-focus" data-task-focus="${t.id}" title="Фокус-таймер">⏱ Фокус</button>` : ""}
-                <button type="button" class="btn-task-icon" data-task-del="${t.id}" title="Удалить задачу">🗑</button>
+                ${(!isComp && t.estimated_minutes) ? `<button type="button" class="btn-task-focus" data-task-focus="${t.id}" title="Фокус-таймер">${icon("clock", "ui-icon-sm")} Фокус</button>` : ""}
+                <button type="button" class="btn-task-icon" data-task-del="${t.id}" title="Удалить задачу">${icon("trash")}</button>
               </div>
             </div>
             ${subtasksListHtml}
@@ -736,6 +856,8 @@
       e.stopPropagation();
       haptic("light");
       if (titleInput) state.quickTaskDraftTitle = titleInput.value;
+      state.isListPickerOpen = false;
+      document.getElementById("task-list-popover")?.classList.add("hidden");
       state.isDatePickerOpen = !state.isDatePickerOpen;
       if (datePopover) {
         datePopover.classList.toggle("hidden", !state.isDatePickerOpen);
@@ -827,11 +949,18 @@
       renderTasksView(container);
     });
 
-    // Close popover when clicking outside
+    // Close popovers when clicking outside
+    const listPopover = document.getElementById("task-list-popover");
+    const chipListBtn = document.getElementById("chip-task-list");
+
     const handleDocumentClick = (e) => {
       if (state.isDatePickerOpen && !e.target.closest("#task-date-popover") && !e.target.closest("#chip-task-date")) {
         state.isDatePickerOpen = false;
         if (datePopover) datePopover.classList.add("hidden");
+      }
+      if (state.isListPickerOpen && !e.target.closest("#task-list-popover") && !e.target.closest("#chip-task-list")) {
+        state.isListPickerOpen = false;
+        if (listPopover) listPopover.classList.add("hidden");
       }
     };
     document.removeEventListener("click", container._datePickerCloser);
@@ -847,9 +976,26 @@
       renderTasksView(container);
     });
 
-    document.getElementById("quick-task-list-select")?.addEventListener("change", (e) => {
-      const val = e.target.value;
-      state.quickTaskListId = val ? parseInt(val, 10) : null;
+    chipListBtn?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      haptic("light");
+      if (titleInput) state.quickTaskDraftTitle = titleInput.value;
+      state.isDatePickerOpen = false;
+      if (datePopover) datePopover.classList.add("hidden");
+      state.isListPickerOpen = !state.isListPickerOpen;
+      if (listPopover) listPopover.classList.toggle("hidden", !state.isListPickerOpen);
+    });
+
+    container.querySelectorAll(".btn-list-option[data-list-option]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        haptic("light");
+        if (titleInput) state.quickTaskDraftTitle = titleInput.value;
+        const val = btn.dataset.listOption;
+        state.quickTaskListId = val ? parseInt(val, 10) : null;
+        state.isListPickerOpen = false;
+        renderTasksView(container);
+      });
     });
 
     // Quick task submit
@@ -878,8 +1024,7 @@
       }
 
       haptic("medium");
-      const listSelect = document.getElementById("quick-task-list-select");
-      const listId = listSelect?.value ? parseInt(listSelect.value, 10) : state.quickTaskListId;
+      const listId = state.quickTaskListId;
 
       try {
         await apiFetch("/api/tasks", {
@@ -1049,12 +1194,12 @@
         : 0;
 
       checkinBannerHtml = `
-        <div class="card" style="border-left: 4px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--surface));">
+        <div class="card checkin-banner">
           <div class="card-header">
-            <span class="card-title">🌙 Вечерний чек-ин</span>
+            <span class="card-title">${icon("moon")} Вечерний чек-ин</span>
             <span class="badge badge-success">${completedCount}/${totalToday} закрыто</span>
           </div>
-          <p style="font-size:0.8rem; color:var(--hint);">
+          <p class="empty-state-sub" style="max-width:none;">
             Проверьте выполненные привычки за день. 
             Питание: <b>${b.nutrition.summary.total_calories} ккал</b> (${calPercent}%), 
             Вода: <b>${b.water.current_ml} мл</b> (${waterPercent}%).
@@ -1066,12 +1211,12 @@
     let habitsListHtml = "";
     if (habits.length === 0) {
       habitsListHtml = `
-        <div class="card" style="text-align:center; padding: 28px 14px; color: var(--hint);">
-          <span style="font-size: 2rem;">🌴</span>
-          <p style="margin-top: 6px; font-weight:500;">
-            ${state.filterHabits === "today" ? "На сегодня нет запланированных привычек!" : "У вас пока нет созданных привычек"}
+        <div class="card empty-state-box">
+          <span class="empty-state-icon">🌴</span>
+          <p class="empty-state-title">
+            ${state.filterHabits === "today" ? "На сегодня нет запланированных привычек" : "У вас пока нет созданных привычек"}
           </p>
-          <p style="font-size: 0.78rem; margin-top: 4px;">Нажмите кнопку ниже, чтобы создать первую</p>
+          <p class="empty-state-sub">Нажмите «+ Привычка», чтобы добавить первую</p>
         </div>
       `;
     } else {
@@ -1084,31 +1229,31 @@
 
           let statusBadge = "";
           if (isFrozen) {
-            statusBadge = `<span class="badge badge-ice">❄️ Заморожено</span>`;
+            statusBadge = `<span class="badge badge-ice">${icon("snowflake", "ui-icon-sm")} Заморожено</span>`;
           } else if (isDone) {
-            statusBadge = `<span class="badge badge-success">✓ Выполнено</span>`;
+            statusBadge = `<span class="badge badge-success">${icon("check", "ui-icon-sm")} Выполнено</span>`;
           }
 
-          let metaText = "";
+          let metaHtml = "";
           let actionControl = "";
 
           if (isChecklist) {
             const cur = h.spent_minutes || 0;
             const tgt = h.target_repeats || 1;
-            metaText = `Цель: ${tgt} раз(а) в день • Стрик: 🔥 ${h.streak_days || 0} дн.`;
+            metaHtml = `<span>Цель: ${tgt} раз(а)</span><span>•</span><span class="row-between" style="gap:3px;">${icon("flame", "ui-icon-sm")} ${h.streak_days || 0} дн.</span>`;
             actionControl = `
               <button type="button" class="habit-check-btn ${isDone ? "checked" : ""}" data-check-id="${h.id}" title="+1">
-                ${isDone ? "✓" : `${cur}/${tgt}`}
+                ${isDone ? icon("check") : `${cur}/${tgt}`}
               </button>
             `;
           } else {
             const spent = h.spent_minutes || 0;
             const tgt = h.target_minutes || 30;
             const percent = Math.min(100, Math.round((spent / tgt) * 100));
-            metaText = `${spent}/${tgt} мин (${percent}%) • Стрик: 🔥 ${h.streak_days || 0} дн.`;
+            metaHtml = `<span>${spent}/${tgt} мин (${percent}%)</span><span>•</span><span class="row-between" style="gap:3px;">${icon("flame", "ui-icon-sm")} ${h.streak_days || 0} дн.</span>`;
             actionControl = `
               <button type="button" class="habit-play-btn" data-play-id="${h.id}" title="Запустить таймер">
-                ▶
+                ${icon("play", "ui-icon-sm")}
               </button>
             `;
           }
@@ -1116,10 +1261,10 @@
           const actionPanelHtml = isExpanded
             ? `
             <div class="habit-actions-panel">
-              <button type="button" class="action-chip-btn" data-action="check" data-id="${h.id}">✅ Выполнить</button>
-              ${!isFrozen && !isDone ? `<button type="button" class="action-chip-btn" data-action="freeze" data-id="${h.id}">❄️ Заморозить</button>` : ""}
-              <button type="button" class="action-chip-btn" data-action="edit" data-id="${h.id}">✏️ Изменить</button>
-              <button type="button" class="action-chip-btn danger" data-action="delete" data-id="${h.id}">🗑 Удалить</button>
+              <button type="button" class="action-chip-btn" data-action="check" data-id="${h.id}">${icon("check", "ui-icon-sm")} Выполнить</button>
+              ${!isFrozen && !isDone ? `<button type="button" class="action-chip-btn" data-action="freeze" data-id="${h.id}">${icon("snowflake", "ui-icon-sm")} Заморозить</button>` : ""}
+              <button type="button" class="action-chip-btn" data-action="edit" data-id="${h.id}">${icon("edit", "ui-icon-sm")} Изменить</button>
+              <button type="button" class="action-chip-btn danger" data-action="delete" data-id="${h.id}">${icon("trash", "ui-icon-sm")} Удалить</button>
             </div>
           `
             : "";
@@ -1133,7 +1278,7 @@
                     ${statusBadge}
                   </div>
                   <div class="habit-meta-line">
-                    <span>${metaText}</span>
+                    ${metaHtml}
                   </div>
                 </div>
                 ${actionControl}
@@ -1158,10 +1303,10 @@
       const daysVal = habit.active_days || "1,2,3,4,5,6,7";
 
       formHtml = `
-        <div class="card" id="habit-form-card" style="border: 1px solid var(--accent);">
+        <div class="card" id="habit-form-card" style="border-color: color-mix(in srgb, var(--accent) 55%, transparent);">
           <div class="card-header">
             <span class="card-title">${formTitle}</span>
-            <button type="button" class="action-chip-btn" id="btn-close-form">✕</button>
+            <button type="button" class="action-chip-btn" id="btn-close-form">${icon("close", "ui-icon-sm")}</button>
           </div>
           <div class="form-group">
             <label class="form-label">Название привычки</label>
@@ -1170,9 +1315,9 @@
           
           <div class="form-group">
             <label class="form-label">Тип привычки</label>
-            <div class="pill-group" style="width: 100%;">
-              <button type="button" class="pill-btn ${htype === "duration" ? "active" : ""}" style="flex:1;" id="btn-type-duration">⏱ Таймер</button>
-              <button type="button" class="pill-btn ${htype === "checklist" ? "active" : ""}" style="flex:1;" id="btn-type-checklist">✅ Чек-лист</button>
+            <div class="pill-group pill-group-full">
+              <button type="button" class="pill-btn ${htype === "duration" ? "active" : ""}" id="btn-type-duration">${icon("clock", "ui-icon-sm")} Таймер</button>
+              <button type="button" class="pill-btn ${htype === "checklist" ? "active" : ""}" id="btn-type-checklist">${icon("check", "ui-icon-sm")} Чек-лист</button>
             </div>
           </div>
 
@@ -1188,7 +1333,7 @@
 
           <div class="form-group">
             <label class="form-label">Активные дни недели</label>
-            <div class="pill-group" style="width: 100%; margin-bottom: 6px;">
+            <div class="pill-group pill-group-full" style="margin-bottom: 6px;">
               <button type="button" class="pill-btn" id="preset-days-all">Все</button>
               <button type="button" class="pill-btn" id="preset-days-work">Будни</button>
               <button type="button" class="pill-btn" id="preset-days-rest">Выходные</button>
@@ -1198,13 +1343,13 @@
                 .map((d) => {
                   const labels = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
                   const isAct = daysVal.split(",").includes(String(d));
-                  return `<button type="button" class="pill-btn ${isAct ? "active" : ""}" data-day="${d}" style="padding:5px 6px;">${labels[d - 1]}</button>`;
+                  return `<button type="button" class="pill-btn ${isAct ? "active" : ""}" data-day="${d}" style="flex:1; padding:6px 4px;">${labels[d - 1]}</button>`;
                 })
                 .join("")}
             </div>
           </div>
 
-          <div style="display:flex; gap:8px; margin-top:8px;">
+          <div style="display:flex; gap:8px; margin-top:6px;">
             <button type="button" class="btn-timer-ctrl btn-primary" id="btn-save-habit">Сохранить</button>
             <button type="button" class="btn-timer-ctrl btn-secondary" id="btn-cancel-habit">Отмена</button>
           </div>
@@ -1219,10 +1364,10 @@
       <div class="card">
         <div class="card-header">
           <div class="card-title">
-            <span>Прогресс сегодня:</span>
+            <span>Прогресс сегодня</span>
             <span class="badge badge-success">${completedCount} / ${totalToday}</span>
           </div>
-          <span class="badge badge-ice" title="Заморозок стрика доступно">❄️ ${freezesLeft}</span>
+          <span class="badge badge-ice" title="Заморозок стрика доступно">${icon("snowflake", "ui-icon-sm")} ${freezesLeft}</span>
         </div>
         <div class="progress-track">
           <div class="progress-fill ${progressPercent === 100 ? "completed" : ""}" style="width: ${progressPercent}%;"></div>
@@ -1233,7 +1378,7 @@
             <button type="button" class="pill-btn ${state.filterHabits === "all" ? "active" : ""}" id="filter-all">Все привычки</button>
           </div>
           <button type="button" class="btn-add-habit" id="btn-open-new-habit">
-            <span>＋ Привычка</span>
+            ${icon("plus", "ui-icon-sm")} <span>Привычка</span>
           </button>
         </div>
       </div>
@@ -1241,7 +1386,7 @@
       ${formHtml}
 
       <!-- Habits List -->
-      <div style="display:flex; flex-direction:column; gap:8px;">
+      <div class="stack-col">
         ${habitsListHtml}
       </div>
     `;
@@ -1500,8 +1645,8 @@
                 <span class="habit-title-line">${escapeHtml(h.name)}</span>
                 <span class="habit-meta-line">Цель: ${h.target_minutes} мин. • Сделано: ${h.spent_minutes || 0} мин.</span>
               </div>
-              <button type="button" class="btn-timer-ctrl btn-primary" style="flex:0 0 auto; padding:6px 14px;" data-start-timer-id="${h.id}">
-                ▶ Старт
+              <button type="button" class="btn-timer-ctrl btn-primary" style="flex:0 0 auto; padding:7px 14px;" data-start-timer-id="${h.id}">
+                ${icon("play", "ui-icon-sm")} Старт
               </button>
             </div>
           </div>
@@ -1511,14 +1656,14 @@
       }
 
       container.innerHTML = `
-        <div class="card" style="text-align:center; padding:24px 14px;">
-          <span style="font-size: 2.2rem;">⏱</span>
-          <h2 style="font-size: 1.15rem; margin-top: 6px;">Фокус-сессия не запущена</h2>
-          <p style="font-size: 0.82rem; color: var(--hint); margin-top: 4px;">
+        <div class="card empty-state-box" style="padding:24px 14px;">
+          <span style="color:var(--accent);">${icon("clock", "ui-icon-lg")}</span>
+          <h2 class="empty-state-title" style="font-size: 1.12rem; margin-top: 4px;">Фокус-сессия не запущена</h2>
+          <p class="empty-state-sub">
             Выберите привычку ниже, чтобы запустить таймер глубокой концентрации:
           </p>
         </div>
-        <div style="display:flex; flex-direction:column; gap:8px;">
+        <div class="stack-col">
           ${habitsHtml}
         </div>
       `;
@@ -1557,21 +1702,21 @@
           <div class="timer-display">
             <span class="timer-counter" id="timer-clock">00:00</span>
             <span class="timer-habit-name">${escapeHtml(timer.habit_name || "Фокус")}</span>
-            <span class="badge ${isPaused ? "" : "badge-success"}" style="margin-top:2px;" id="timer-status-badge">
-              ${isPaused ? "⏸ Пауза" : "▶️ Фокус"}
+            <span class="badge ${isPaused ? "badge-warning" : "badge-success"}" style="margin-top:2px;" id="timer-status-badge">
+              ${isPaused ? `${icon("pause", "ui-icon-sm")} Пауза` : `${icon("play", "ui-icon-sm")} Фокус`}
             </span>
           </div>
         </div>
 
         <div class="timer-controls-row">
           <button type="button" class="btn-timer-ctrl ${isPaused ? "btn-primary" : "btn-secondary"}" id="btn-toggle-pause">
-            ${isPaused ? "▶ Продолжить" : "⏸ Пауза"}
+            ${isPaused ? `${icon("play", "ui-icon-sm")} Продолжить` : `${icon("pause", "ui-icon-sm")} Пауза`}
           </button>
           <button type="button" class="btn-timer-ctrl btn-secondary" id="btn-add-10">
             +10 мин
           </button>
           <button type="button" class="btn-timer-ctrl btn-danger" id="btn-stop-timer">
-            ⏹ Завершить
+            ${icon("stop", "ui-icon-sm")} Завершить
           </button>
         </div>
       </div>
@@ -1711,25 +1856,40 @@
     const showBju = Boolean(goals.track_bju);
     const showWater = Boolean(goals.track_water);
 
-    // BJU Block
+    // BJU Block with proportional/target colored micro-bars
     let bjuHtml = "";
     if (showBju) {
+      const pVal = Number(summary.total_protein || 0);
+      const fVal = Number(summary.total_fat || 0);
+      const cVal = Number(summary.total_carbs || 0);
+      const macroSum = pVal + fVal + cVal;
+      const calcMacroPct = (val, target) => {
+        if (target > 0) return Math.min(100, Math.round((val / target) * 100));
+        return macroSum > 0 ? Math.min(100, Math.round((val / macroSum) * 100)) : 0;
+      };
+      const pPct = calcMacroPct(pVal, goals.target_protein);
+      const fPct = calcMacroPct(fVal, goals.target_fat);
+      const cPct = calcMacroPct(cVal, goals.target_carbs);
+
       bjuHtml = `
         <div class="nutrition-grid">
           <div class="macro-item">
             <span class="macro-label">БЕЛКИ</span>
-            <span class="macro-val">${summary.total_protein}г</span>
-            <span style="font-size:0.68rem; color:var(--hint);">${goals.target_protein > 0 ? `из ${goals.target_protein}г` : ""}</span>
+            <span class="macro-val">${pVal}г</span>
+            <div class="macro-bar-track"><div class="macro-bar-fill protein" style="width:${pPct}%;"></div></div>
+            <span class="macro-sub">${goals.target_protein > 0 ? `из ${goals.target_protein}г` : (macroSum > 0 ? `${pPct}%` : "—")}</span>
           </div>
           <div class="macro-item">
             <span class="macro-label">ЖИРЫ</span>
-            <span class="macro-val">${summary.total_fat}г</span>
-            <span style="font-size:0.68rem; color:var(--hint);">${goals.target_fat > 0 ? `из ${goals.target_fat}г` : ""}</span>
+            <span class="macro-val">${fVal}г</span>
+            <div class="macro-bar-track"><div class="macro-bar-fill fat" style="width:${fPct}%;"></div></div>
+            <span class="macro-sub">${goals.target_fat > 0 ? `из ${goals.target_fat}г` : (macroSum > 0 ? `${fPct}%` : "—")}</span>
           </div>
           <div class="macro-item">
             <span class="macro-label">УГЛЕВОДЫ</span>
-            <span class="macro-val">${summary.total_carbs}г</span>
-            <span style="font-size:0.68rem; color:var(--hint);">${goals.target_carbs > 0 ? `из ${goals.target_carbs}г` : ""}</span>
+            <span class="macro-val">${cVal}г</span>
+            <div class="macro-bar-track"><div class="macro-bar-fill carbs" style="width:${cPct}%;"></div></div>
+            <span class="macro-sub">${goals.target_carbs > 0 ? `из ${goals.target_carbs}г` : (macroSum > 0 ? `${cPct}%` : "—")}</span>
           </div>
         </div>
       `;
@@ -1745,19 +1905,17 @@
       waterHtml = `
         <div class="card">
           <div class="card-header">
-            <span class="card-title">💧 Водный баланс</span>
-            <span class="badge" style="background-color:color-mix(in srgb, #00b4d8 20%, transparent); color:#00b4d8;">
-              ${wCur} / ${wTgt} мл (${wPercent}%)
-            </span>
+            <span class="card-title" style="color:var(--water);">${icon("droplet")} <span style="color:var(--text);">Водный баланс</span></span>
+            <span class="badge badge-water">${wCur} / ${wTgt} мл · ${wPercent}%</span>
           </div>
           <div class="progress-track">
-            <div class="progress-fill" style="width: ${wPercent}%; background-color:#00b4d8;"></div>
+            <div class="progress-fill water" style="width: ${wPercent}%;"></div>
           </div>
           <div class="water-controls-row">
             <button type="button" class="btn-water-chip" data-water-add="250">+250 мл</button>
             <button type="button" class="btn-water-chip" data-water-add="500">+500 мл</button>
             <button type="button" class="btn-water-chip" id="btn-water-custom">+ Своё</button>
-            <button type="button" class="btn-water-chip" style="flex:0 0 36px; color:var(--hint); border-color:var(--surface-border);" id="btn-water-undo" title="Отменить последнее">↩️</button>
+            <button type="button" class="btn-water-chip btn-water-undo" id="btn-water-undo" title="Отменить последнее">${icon("undo", "ui-icon-sm")}</button>
           </div>
         </div>
       `;
@@ -1767,18 +1925,23 @@
     let weightHtml = "";
     const todayWeight = weight?.today_weight;
     const diffWeek = weight?.diff_week;
-    const diffStr = diffWeek !== null && diffWeek !== undefined
-      ? `${diffWeek > 0 ? "+" : ""}${diffWeek.toFixed(1)} кг за 7д`
-      : "";
+    let diffBadgeHtml = "";
+    if (diffWeek !== null && diffWeek !== undefined) {
+      const diffClass = diffWeek < 0 ? "badge-success" : diffWeek > 0 ? "badge-warning" : "";
+      const diffStr = `${diffWeek > 0 ? "+" : ""}${diffWeek.toFixed(1)} кг за 7д`;
+      diffBadgeHtml = `<span class="badge ${diffClass}">${diffStr}</span>`;
+    }
 
     weightHtml = `
-      <div class="card" style="display:flex; flex-direction:row; justify-content:space-between; align-items:center;">
-        <div>
-          <span style="font-weight:600; font-size:0.92rem;">⚖️ Вес:</span>
-          <span style="font-weight:700; margin-left:4px;">${todayWeight ? `${todayWeight} кг` : "Не записан"}</span>
-          <span style="font-size:0.75rem; color:var(--hint); margin-left:6px;">${diffStr}</span>
+      <div class="card">
+        <div class="row-between">
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <span class="card-title">${icon("scale")} Вес:</span>
+            <span style="font-weight:700; font-size:0.98rem; font-variant-numeric:tabular-nums;">${todayWeight ? `${todayWeight} кг` : "Не записан"}</span>
+            ${diffBadgeHtml}
+          </div>
+          <button type="button" class="btn-add-habit" id="btn-log-weight">Записать</button>
         </div>
-        <button type="button" class="btn-add-habit" id="btn-log-weight">Записать</button>
       </div>
     `;
 
@@ -1791,7 +1954,7 @@
             .map(
               (f) => `
             <div class="chip-meal" data-repeat-id="${f.id}" title="Добавить в 1 клик">
-              + ${escapeHtml(f.title)} (${f.calories} ккал)
+              + ${escapeHtml(f.title)} · ${f.calories} ккал
             </div>
           `
             )
@@ -1804,15 +1967,15 @@
     let mealsListHtml = "";
     if (meals.length === 0) {
       mealsListHtml = `
-        <div style="text-align:center; padding:18px; color:var(--hint); font-size:0.82rem;">
-          Сегодня приёмов пищи ещё не записано
+        <div class="empty-state-box" style="padding:18px 10px;">
+          <span class="empty-state-sub">Сегодня приёмов пищи ещё не записано</span>
         </div>
       `;
     } else {
       mealsListHtml = meals
         .map((m) => {
           const macroSub = showBju
-            ? ` • Б: ${m.protein || 0}г | Ж: ${m.fat || 0}г | У: ${m.carbs || 0}г`
+            ? ` • Б:${m.protein || 0} Ж:${m.fat || 0} У:${m.carbs || 0}`
             : "";
           return `
             <div class="meal-list-item">
@@ -1820,26 +1983,55 @@
                 <span class="meal-title">${escapeHtml(m.title)}</span>
                 <span class="meal-sub">${m.time_hm || ""} • ${m.calories} ккал${macroSub}</span>
               </div>
-              <button type="button" class="btn-del-meal" data-del-meal="${m.id}" title="Удалить">✕</button>
+              <button type="button" class="btn-del-meal" data-del-meal="${m.id}" title="Удалить">${icon("trash", "ui-icon-sm")}</button>
             </div>
           `;
         })
         .join("");
     }
 
+    const calCircumference = 282.74;
+    const calOffset = (calCircumference * (1 - calPercent / 100)).toFixed(2);
+    const calDone = calCurrent >= calTarget;
+
     container.innerHTML = `
-      <!-- Daily Calories & Macros Card -->
+      <!-- Daily Calories Ring & Macros Card -->
       <div class="card">
         <div class="card-header">
-          <span class="card-title">🍎 Калории сегодня</span>
-          <span class="badge ${calRemaining === 0 ? "badge-success" : ""}">${calCurrent} / ${calTarget} ккал</span>
+          <span class="card-title">${icon("flame")} Калории сегодня</span>
+          <span class="badge ${calDone ? "badge-success" : ""}">${calPercent}% нормы</span>
         </div>
-        <div class="progress-track">
-          <div class="progress-fill ${calCurrent >= calTarget ? "completed" : ""}" style="width: ${calPercent}%;"></div>
-        </div>
-        <div style="display:flex; justify-content:space-between; font-size:0.75rem; color:var(--hint);">
-          <span>Съедено: ${calCurrent} ккал</span>
-          <span>Осталось: ${calRemaining} ккал</span>
+        <div class="health-calories-hero">
+          <div class="cal-ring-wrap">
+            <svg class="cal-ring-svg" viewBox="0 0 108 108" aria-hidden="true">
+              <defs>
+                <linearGradient id="calRingGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stop-color="var(--calories)" />
+                  <stop offset="100%" stop-color="var(--calories-end)" />
+                </linearGradient>
+              </defs>
+              <circle class="cal-ring-track" cx="54" cy="54" r="45"></circle>
+              <circle class="cal-ring-progress ${calDone ? "completed" : ""}" cx="54" cy="54" r="45" stroke-dasharray="${calCircumference}" stroke-dashoffset="${calOffset}"></circle>
+            </svg>
+            <div class="cal-ring-center">
+              <span class="cal-ring-val">${calCurrent}</span>
+              <span class="cal-ring-unit">ккал</span>
+            </div>
+          </div>
+          <div class="cal-stats-col">
+            <div class="cal-stat-row">
+              <span class="cal-stat-label">Съедено</span>
+              <span class="cal-stat-value">${calCurrent} ккал</span>
+            </div>
+            <div class="cal-stat-row">
+              <span class="cal-stat-label">Осталось</span>
+              <span class="cal-stat-value" style="color:${calRemaining === 0 ? "var(--success)" : "var(--text)"};">${calRemaining} ккал</span>
+            </div>
+            <div class="cal-stat-row">
+              <span class="cal-stat-label">Цель дня</span>
+              <span class="cal-stat-value">${calTarget} ккал</span>
+            </div>
+          </div>
         </div>
         ${bjuHtml}
       </div>
@@ -1849,8 +2041,8 @@
 
       <!-- Smart Food Input Card -->
       <div class="card">
-        <div class="card-header">
-          <span class="card-title">➕ Добавить еду</span>
+        <div class="card-header" style="flex-wrap:wrap;">
+          <span class="card-title">${icon("plus")} Добавить еду</span>
           <div class="pill-group">
             <button type="button" class="pill-btn ${state.selectedMealType === "breakfast" ? "active" : ""}" data-mtype="breakfast">Завтрак</button>
             <button type="button" class="pill-btn ${state.selectedMealType === "lunch" ? "active" : ""}" data-mtype="lunch">Обед</button>
@@ -1862,7 +2054,7 @@
         ${frequentChipsHtml}
 
         <div class="form-group" style="position:relative;">
-          <input type="text" class="form-input" id="food-search-input" placeholder="🔍 Начните вводить блюдо или быстрый ввод (Банан 105)">
+          <input type="text" class="form-input" id="food-search-input" placeholder="Блюдо из базы или быстро: Банан 105">
           <div class="search-dropdown" id="search-dropdown" style="display:none;"></div>
         </div>
 
@@ -1872,8 +2064,8 @@
 
       <!-- Meals Log Card -->
       <div class="card">
-        <span class="card-title">📋 Съедено за сегодня (${meals.length})</span>
-        <div style="display:flex; flex-direction:column;">
+        <span class="card-title">Дневник питания (${meals.length})</span>
+        <div class="stack-col-tight">
           ${mealsListHtml}
         </div>
       </div>
@@ -2095,15 +2287,15 @@
       });
 
       portionBox.innerHTML = `
-        <div style="background:var(--surface-hover); border-radius:var(--radius-sm); padding:10px; margin-top:6px;">
-          <div style="display:flex; justify-content:space-between; align-items:center;">
+        <div class="portion-box-panel">
+          <div class="row-between">
             <span style="font-weight:600;">${escapeHtml(item.name)}</span>
-            <button type="button" class="btn-del-meal" id="btn-cancel-portion">✕</button>
+            <button type="button" class="btn-del-meal" id="btn-cancel-portion">${icon("close", "ui-icon-sm")}</button>
           </div>
           <div class="portion-chips-row">
             ${portionChipsHtml}
           </div>
-          <div style="display:flex; gap:6px; margin-top:8px;">
+          <div style="display:flex; gap:6px; margin-top:4px;">
             <input type="number" class="form-input" id="custom-grams-input" placeholder="Свой вес (г)" style="width:130px;" min="1" max="5000">
             <button type="button" class="btn-timer-ctrl btn-primary" id="btn-add-portion">Добавить</button>
           </div>
@@ -2212,8 +2404,8 @@
     let detailSectionHtml = "";
 
     const svgWidth = 330;
-    const svgHeight = 160;
-    const paddingLeft = 34;
+    const svgHeight = 170;
+    const paddingLeft = 36;
     const paddingRight = 12;
     const paddingTop = 22;
     const paddingBottom = 26;
@@ -2230,6 +2422,54 @@
     }
     const labelStep = getXLabelStep(numDays);
 
+    function buildBarChartSvg({ vals, maxVal, colorTop, colorBottom, gradId, unitSuffix, valueTooltipUnit, targetValue = null, targetLabel = "" }) {
+      const barWidth = Math.max(4, colWidth - (numDays > 30 ? 1.5 : numDays > 15 ? 4 : 8));
+      const barRx = Math.min(5, Math.floor(barWidth / 2));
+      let bars = "";
+
+      vals.forEach((val, idx) => {
+        const barH = maxVal > 0 ? Math.round((val / maxVal) * plotHeight) : 0;
+        const x = paddingLeft + idx * colWidth + (colWidth - barWidth) / 2;
+        const y = paddingTop + (plotHeight - barH);
+        const showLabel = (idx % labelStep === 0) || (idx === numDays - 1);
+        const dParts = dates[idx].split("-");
+        const shortDate = dParts.length === 3 ? `${dParts[2]}.${dParts[1]}` : dates[idx];
+
+        bars += `
+          ${barH > 0 ? `<rect class="chart-bar" fill="url(#${gradId})" rx="${barRx}" x="${x.toFixed(1)}" y="${y}" width="${barWidth.toFixed(1)}" height="${barH}"><title>${dates[idx]}: ${val}${valueTooltipUnit}</title></rect>` : ""}
+          ${val > 0 && numDays <= 15 ? `<text class="chart-text" x="${(x + barWidth / 2).toFixed(1)}" y="${Math.max(11, y - 5)}" font-size="9">${val}</text>` : ""}
+          ${showLabel ? `<text class="chart-text" x="${(x + barWidth / 2).toFixed(1)}" y="${svgHeight - 6}" font-size="9.5">${shortDate}</text>` : ""}
+        `;
+      });
+
+      let targetSvg = "";
+      if (targetValue !== null && maxVal > 0) {
+        const targetY = paddingTop + (plotHeight - Math.round((targetValue / maxVal) * plotHeight));
+        targetSvg = `
+          <line x1="${paddingLeft}" y1="${targetY}" x2="${svgWidth - paddingRight}" y2="${targetY}" class="chart-target-line"></line>
+          <text x="${paddingLeft + 4}" y="${targetY - 4}" font-size="8.5" font-weight="600" fill="var(--warning)">${targetLabel}</text>
+        `;
+      }
+
+      return `
+        <svg class="svg-chart" viewBox="0 0 ${svgWidth} ${svgHeight}">
+          <defs>
+            <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="${colorTop}" stop-opacity="0.95" />
+              <stop offset="100%" stop-color="${colorBottom}" stop-opacity="0.45" />
+            </linearGradient>
+          </defs>
+          <line x1="${paddingLeft}" y1="${paddingTop}" x2="${svgWidth - paddingRight}" y2="${paddingTop}" stroke="var(--surface-border)" stroke-dasharray="2 3"></line>
+          <line x1="${paddingLeft}" y1="${paddingTop + plotHeight / 2}" x2="${svgWidth - paddingRight}" y2="${paddingTop + plotHeight / 2}" stroke="var(--surface-border)" stroke-dasharray="2 3"></line>
+          <line x1="${paddingLeft}" y1="${paddingTop + plotHeight}" x2="${svgWidth - paddingRight}" y2="${paddingTop + plotHeight}" stroke="var(--surface-border)"></line>
+          <text class="chart-text" x="${paddingLeft - 6}" y="${paddingTop + 4}" text-anchor="end" font-size="9">${Math.round(maxVal)}${unitSuffix}</text>
+          <text class="chart-text" x="${paddingLeft - 6}" y="${paddingTop + plotHeight}" text-anchor="end" font-size="9">0</text>
+          ${targetSvg}
+          ${bars}
+        </svg>
+      `;
+    }
+
     if (metric === "focus") {
       const dailyFocusDict = statsData.daily_focus || {};
       const focusVals = dates.map((d) => (typeof dailyFocusDict[d] === "number" ? dailyFocusDict[d] : 0));
@@ -2243,64 +2483,43 @@
       const totalStr = hours > 0 ? `${hours}ч ${mins}м` : `${mins} мин`;
 
       kpiHtml = `
-        <div style="display:grid; grid-template-columns:repeat(2, 1fr); gap:8px;">
-          <div class="card" style="align-items:center; text-align:center;">
-            <span style="font-size:0.72rem; color:var(--hint); font-weight:600;">ВСЕГО В ФОКУСЕ</span>
-            <span style="font-size:1.45rem; font-weight:700; color:var(--accent);">${totalStr}</span>
-            <span style="font-size:0.72rem; color:var(--hint);">~${avgMin} мин / день</span>
+        <div class="kpi-grid">
+          <div class="card kpi-card">
+            <span class="kpi-label">Всего в фокусе</span>
+            <span class="kpi-value" style="color:var(--accent);">${totalStr}</span>
+            <span class="kpi-sub">~${avgMin} мин / день</span>
           </div>
-          <div class="card" style="align-items:center; text-align:center;">
-            <span style="font-size:0.72rem; color:var(--hint); font-weight:600;">АКТИВНЫХ ДНЕЙ</span>
-            <span style="font-size:1.45rem; font-weight:700; color:var(--success);">${activeDays} / ${numDays}</span>
-            <span style="font-size:0.72rem; color:var(--hint);">Рекорд: ${maxMin} мин</span>
+          <div class="card kpi-card">
+            <span class="kpi-label">Активных дней</span>
+            <span class="kpi-value" style="color:var(--success);">${activeDays} / ${numDays}</span>
+            <span class="kpi-sub">Рекорд: ${maxMin} мин</span>
           </div>
         </div>
       `;
 
-      const barWidth = Math.max(3, colWidth - (numDays > 30 ? 1 : numDays > 15 ? 3 : 6));
-      let bars = "";
-      focusVals.forEach((val, idx) => {
-        const barH = maxMin > 0 ? Math.round((val / maxMin) * plotHeight) : 0;
-        const x = paddingLeft + idx * colWidth + (colWidth - barWidth) / 2;
-        const y = paddingTop + (plotHeight - barH);
-
-        const showLabel = (idx % labelStep === 0) || (idx === numDays - 1);
-        const dParts = dates[idx].split("-");
-        const shortDate = dParts.length === 3 ? `${dParts[2]}.${dParts[1]}` : dates[idx];
-
-        bars += `
-          <rect class="chart-bar" x="${x}" y="${y}" width="${barWidth}" height="${barH}">
-            <title>${dates[idx]}: ${val} мин</title>
-          </rect>
-          ${val > 0 && numDays <= 15 ? `<text class="chart-text" x="${x + barWidth / 2}" y="${y - 4}" font-size="9">${val}</text>` : ""}
-          ${showLabel ? `<text class="chart-text" x="${x + barWidth / 2}" y="${svgHeight - 6}" font-size="9">${shortDate}</text>` : ""}
-        `;
+      chartSvg = buildBarChartSvg({
+        vals: focusVals,
+        maxVal: maxMin,
+        colorTop: "var(--accent)",
+        colorBottom: "var(--accent)",
+        gradId: "gradFocus",
+        unitSuffix: "м",
+        valueTooltipUnit: " мин",
       });
 
-      chartSvg = `
-        <svg class="svg-chart" viewBox="0 0 ${svgWidth} ${svgHeight}">
-          <line x1="${paddingLeft}" y1="${paddingTop}" x2="${svgWidth - paddingRight}" y2="${paddingTop}" stroke="var(--surface-border)" stroke-dasharray="2 3"></line>
-          <line x1="${paddingLeft}" y1="${paddingTop + plotHeight / 2}" x2="${svgWidth - paddingRight}" y2="${paddingTop + plotHeight / 2}" stroke="var(--surface-border)" stroke-dasharray="2 3"></line>
-          <line x1="${paddingLeft}" y1="${paddingTop + plotHeight}" x2="${svgWidth - paddingRight}" y2="${paddingTop + plotHeight}" stroke="var(--surface-border)"></line>
-          <text class="chart-text" x="${paddingLeft - 6}" y="${paddingTop + 4}" text-anchor="end" font-size="8">${maxMin}м</text>
-          <text class="chart-text" x="${paddingLeft - 6}" y="${paddingTop + plotHeight}" text-anchor="end" font-size="8">0</text>
-          ${bars}
-        </svg>
-      `;
-
       let habitsRows = habitsBreakdown.length === 0
-        ? `<p style="font-size:0.8rem; color:var(--hint); text-align:center; padding:10px 0;">Нет данных по привычкам за этот период</p>`
+        ? `<div class="empty-state-box" style="padding:14px 0;"><span class="empty-state-sub">Нет данных по привычкам за этот период</span></div>`
         : habitsBreakdown.map((h) => `
-            <div style="display:flex; justify-content:space-between; align-items:center; padding:7px 0; border-bottom:1px solid var(--surface-border);">
+            <div class="list-row-clean">
               <span style="font-weight:500; font-size:0.88rem;">${escapeHtml(h.name)}</span>
-              <span class="badge" style="font-weight:600;">${h.habit_type === "checklist" ? `${h.total_repeats || 0} повт.` : `${h.total_spent || h.total_minutes || 0} мин`}</span>
+              <span class="badge">${h.habit_type === "checklist" ? `${h.total_repeats || 0} повт.` : `${h.total_spent || h.total_minutes || 0} мин`}</span>
             </div>
           `).join("");
 
       detailSectionHtml = `
         <div class="card">
-          <span class="card-title">📋 Привычки за выбранный период</span>
-          <div style="display:flex; flex-direction:column;">${habitsRows}</div>
+          <span class="card-title">${icon("layers")} Привычки за выбранный период</span>
+          <div class="stack-col-tight">${habitsRows}</div>
         </div>
       `;
 
@@ -2312,69 +2531,46 @@
       const maxCompleted = Math.max(4, ...completedVals);
 
       kpiHtml = `
-        <div style="display:grid; grid-template-columns:repeat(2, 1fr); gap:8px;">
-          <div class="card" style="align-items:center; text-align:center;">
-            <span style="font-size:0.72rem; color:var(--hint); font-weight:600;">ВЫПОЛНЕНО ПРИВЫЧЕК</span>
-            <span style="font-size:1.45rem; font-weight:700; color:var(--success);">${totalCompleted}</span>
-            <span style="font-size:0.72rem; color:var(--hint);">~${(totalCompleted / numDays).toFixed(1)} / день</span>
+        <div class="kpi-grid">
+          <div class="card kpi-card">
+            <span class="kpi-label">Выполнено привычек</span>
+            <span class="kpi-value" style="color:var(--success);">${totalCompleted}</span>
+            <span class="kpi-sub">~${(totalCompleted / numDays).toFixed(1)} / день</span>
           </div>
-          <div class="card" style="align-items:center; text-align:center;">
-            <span style="font-size:0.72rem; color:var(--hint); font-weight:600;">ПРОДУКТИВНЫХ ДНЕЙ</span>
-            <span style="font-size:1.45rem; font-weight:700; color:var(--accent);">${activeDays} / ${numDays}</span>
-            <span style="font-size:0.72rem; color:var(--hint);">Всего привычек: ${habitsBreakdown.length}</span>
+          <div class="card kpi-card">
+            <span class="kpi-label">Продуктивных дней</span>
+            <span class="kpi-value" style="color:var(--accent);">${activeDays} / ${numDays}</span>
+            <span class="kpi-sub">Всего привычек: ${habitsBreakdown.length}</span>
           </div>
         </div>
       `;
 
-      const barWidth = Math.max(3, colWidth - (numDays > 30 ? 1 : numDays > 15 ? 3 : 6));
-      let bars = "";
-      completedVals.forEach((val, idx) => {
-        const barH = maxCompleted > 0 ? Math.round((val / maxCompleted) * plotHeight) : 0;
-        const x = paddingLeft + idx * colWidth + (colWidth - barWidth) / 2;
-        const y = paddingTop + (plotHeight - barH);
-
-        const showLabel = (idx % labelStep === 0) || (idx === numDays - 1);
-        const dParts = dates[idx].split("-");
-        const shortDate = dParts.length === 3 ? `${dParts[2]}.${dParts[1]}` : dates[idx];
-
-        bars += `
-          <rect class="chart-bar" style="fill:var(--success);" x="${x}" y="${y}" width="${barWidth}" height="${barH}">
-            <title>${dates[idx]}: ${val} выполнено</title>
-          </rect>
-          ${val > 0 && numDays <= 15 ? `<text class="chart-text" x="${x + barWidth / 2}" y="${y - 4}" font-size="9">${val}</text>` : ""}
-          ${showLabel ? `<text class="chart-text" x="${x + barWidth / 2}" y="${svgHeight - 6}" font-size="9">${shortDate}</text>` : ""}
-        `;
+      chartSvg = buildBarChartSvg({
+        vals: completedVals,
+        maxVal: maxCompleted,
+        colorTop: "var(--success)",
+        colorBottom: "var(--success)",
+        gradId: "gradHabits",
+        unitSuffix: "",
+        valueTooltipUnit: " выполнено",
       });
 
-      chartSvg = `
-        <svg class="svg-chart" viewBox="0 0 ${svgWidth} ${svgHeight}">
-          <line x1="${paddingLeft}" y1="${paddingTop}" x2="${svgWidth - paddingRight}" y2="${paddingTop}" stroke="var(--surface-border)" stroke-dasharray="2 3"></line>
-          <line x1="${paddingLeft}" y1="${paddingTop + plotHeight / 2}" x2="${svgWidth - paddingRight}" y2="${paddingTop + plotHeight / 2}" stroke="var(--surface-border)" stroke-dasharray="2 3"></line>
-          <line x1="${paddingLeft}" y1="${paddingTop + plotHeight}" x2="${svgWidth - paddingRight}" y2="${paddingTop + plotHeight}" stroke="var(--surface-border)"></line>
-          <text class="chart-text" x="${paddingLeft - 6}" y="${paddingTop + 4}" text-anchor="end" font-size="8">${maxCompleted}</text>
-          <text class="chart-text" x="${paddingLeft - 6}" y="${paddingTop + plotHeight}" text-anchor="end" font-size="8">0</text>
-          ${bars}
-        </svg>
-      `;
-
       let habitsRows = habitsBreakdown.length === 0
-        ? `<p style="font-size:0.8rem; color:var(--hint); text-align:center; padding:10px 0;">Нет активных привычек</p>`
+        ? `<div class="empty-state-box" style="padding:14px 0;"><span class="empty-state-sub">Нет активных привычек</span></div>`
         : habitsBreakdown.map((h) => `
-            <div style="display:flex; justify-content:space-between; align-items:center; padding:7px 0; border-bottom:1px solid var(--surface-border);">
-              <div>
+            <div class="list-row-clean">
+              <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                 <span style="font-weight:500; font-size:0.88rem;">${escapeHtml(h.name)}</span>
-                <span style="font-size:0.75rem; color:var(--hint); margin-left:6px;">🔥 ${h.streak_days || 0} дн.</span>
+                <span style="font-size:0.74rem; color:var(--hint); display:inline-flex; align-items:center; gap:3px;">${icon("flame", "ui-icon-sm")} ${h.streak_days || 0} дн.</span>
               </div>
-              <span class="badge" style="background-color:color-mix(in srgb, var(--success) 15%, transparent); color:var(--success); font-weight:600;">
-                ${h.completed_days || 0} / ${numDays} дн.
-              </span>
+              <span class="badge badge-success">${h.completed_days || 0} / ${numDays} дн.</span>
             </div>
           `).join("");
 
       detailSectionHtml = `
         <div class="card">
-          <span class="card-title">🎯 Выполнение по каждой привычке</span>
-          <div style="display:flex; flex-direction:column;">${habitsRows}</div>
+          <span class="card-title">${icon("target")} Выполнение по каждой привычке</span>
+          <div class="stack-col-tight">${habitsRows}</div>
         </div>
       `;
 
@@ -2388,52 +2584,31 @@
       const maxCals = Math.max(targetCals * 1.15, ...calVals, 1000);
 
       kpiHtml = `
-        <div style="display:grid; grid-template-columns:repeat(2, 1fr); gap:8px;">
-          <div class="card" style="align-items:center; text-align:center;">
-            <span style="font-size:0.72rem; color:var(--hint); font-weight:600;">СРЕДНЯЯ КАЛОРИЙНОСТЬ</span>
-            <span style="font-size:1.45rem; font-weight:700; color:#f43f5e;">${avgCals} ккал</span>
-            <span style="font-size:0.72rem; color:var(--hint);">Цель: ${targetCals} ккал</span>
+        <div class="kpi-grid">
+          <div class="card kpi-card">
+            <span class="kpi-label">Средняя калорийность</span>
+            <span class="kpi-value" style="color:var(--calories);">${avgCals} ккал</span>
+            <span class="kpi-sub">Цель: ${targetCals} ккал</span>
           </div>
-          <div class="card" style="align-items:center; text-align:center;">
-            <span style="font-size:0.72rem; color:var(--hint); font-weight:600;">ДНЕЙ С ЗАПИСЯМИ</span>
-            <span style="font-size:1.45rem; font-weight:700; color:var(--accent);">${loggedDays} / ${numDays}</span>
-            <span style="font-size:0.72rem; color:var(--hint);">Всего: ${totalCals} ккал</span>
+          <div class="card kpi-card">
+            <span class="kpi-label">Дней с записями</span>
+            <span class="kpi-value" style="color:var(--accent);">${loggedDays} / ${numDays}</span>
+            <span class="kpi-sub">Всего: ${totalCals} ккал</span>
           </div>
         </div>
       `;
 
-      const targetY = paddingTop + (plotHeight - Math.round((targetCals / maxCals) * plotHeight));
-      const barWidth = Math.max(3, colWidth - (numDays > 30 ? 1 : numDays > 15 ? 3 : 6));
-      let bars = "";
-      calVals.forEach((val, idx) => {
-        const barH = maxCals > 0 ? Math.round((val / maxCals) * plotHeight) : 0;
-        const x = paddingLeft + idx * colWidth + (colWidth - barWidth) / 2;
-        const y = paddingTop + (plotHeight - barH);
-
-        const showLabel = (idx % labelStep === 0) || (idx === numDays - 1);
-        const dParts = dates[idx].split("-");
-        const shortDate = dParts.length === 3 ? `${dParts[2]}.${dParts[1]}` : dates[idx];
-
-        bars += `
-          <rect class="chart-bar" style="fill:#f43f5e;" x="${x}" y="${y}" width="${barWidth}" height="${barH}">
-            <title>${dates[idx]}: ${val} ккал</title>
-          </rect>
-          ${val > 0 && numDays <= 15 ? `<text class="chart-text" x="${x + barWidth / 2}" y="${y - 4}" font-size="8">${val}</text>` : ""}
-          ${showLabel ? `<text class="chart-text" x="${x + barWidth / 2}" y="${svgHeight - 6}" font-size="9">${shortDate}</text>` : ""}
-        `;
+      chartSvg = buildBarChartSvg({
+        vals: calVals,
+        maxVal: maxCals,
+        colorTop: "var(--calories)",
+        colorBottom: "var(--calories-end)",
+        gradId: "gradCalories",
+        unitSuffix: "",
+        valueTooltipUnit: " ккал",
+        targetValue: targetCals,
+        targetLabel: `Цель: ${targetCals}`,
       });
-
-      chartSvg = `
-        <svg class="svg-chart" viewBox="0 0 ${svgWidth} ${svgHeight}">
-          <line x1="${paddingLeft}" y1="${targetY}" x2="${svgWidth - paddingRight}" y2="${targetY}" class="chart-target-line"></line>
-          <text x="${paddingLeft + 4}" y="${targetY - 3}" font-size="8" fill="var(--warning)">Цель: ${targetCals}</text>
-
-          <line x1="${paddingLeft}" y1="${paddingTop + plotHeight}" x2="${svgWidth - paddingRight}" y2="${paddingTop + plotHeight}" stroke="var(--surface-border)"></line>
-          <text class="chart-text" x="${paddingLeft - 6}" y="${paddingTop + 4}" text-anchor="end" font-size="8">${Math.round(maxCals)}</text>
-          <text class="chart-text" x="${paddingLeft - 6}" y="${paddingTop + plotHeight}" text-anchor="end" font-size="8">0</text>
-          ${bars}
-        </svg>
-      `;
 
     } else if (metric === "water") {
       const dailyWaterDict = statsData.daily_water || {};
@@ -2446,52 +2621,31 @@
       const maxWater = Math.max(targetWater * 1.15, ...waterVals, 1000);
 
       kpiHtml = `
-        <div style="display:grid; grid-template-columns:repeat(2, 1fr); gap:8px;">
-          <div class="card" style="align-items:center; text-align:center;">
-            <span style="font-size:0.72rem; color:var(--hint); font-weight:600;">СРЕДНЕЕ ПОТРЕБЛЕНИЕ</span>
-            <span style="font-size:1.45rem; font-weight:700; color:#0ea5e9;">${avgWater} мл</span>
-            <span style="font-size:0.72rem; color:var(--hint);">Норма: ${targetWater} мл</span>
+        <div class="kpi-grid">
+          <div class="card kpi-card">
+            <span class="kpi-label">Среднее за день</span>
+            <span class="kpi-value" style="color:var(--water);">${avgWater} мл</span>
+            <span class="kpi-sub">Норма: ${targetWater} мл</span>
           </div>
-          <div class="card" style="align-items:center; text-align:center;">
-            <span style="font-size:0.72rem; color:var(--hint); font-weight:600;">НОРМА ДОСТИГНУТА</span>
-            <span style="font-size:1.45rem; font-weight:700; color:var(--success);">${goalReachedDays} дн.</span>
-            <span style="font-size:0.72rem; color:var(--hint);">${Math.round((goalReachedDays / numDays) * 100)}% дней</span>
+          <div class="card kpi-card">
+            <span class="kpi-label">Норма достигнута</span>
+            <span class="kpi-value" style="color:var(--success);">${goalReachedDays} дн.</span>
+            <span class="kpi-sub">${Math.round((goalReachedDays / numDays) * 100)}% дней</span>
           </div>
         </div>
       `;
 
-      const targetY = paddingTop + (plotHeight - Math.round((targetWater / maxWater) * plotHeight));
-      const barWidth = Math.max(3, colWidth - (numDays > 30 ? 1 : numDays > 15 ? 3 : 6));
-      let bars = "";
-      waterVals.forEach((val, idx) => {
-        const barH = maxWater > 0 ? Math.round((val / maxWater) * plotHeight) : 0;
-        const x = paddingLeft + idx * colWidth + (colWidth - barWidth) / 2;
-        const y = paddingTop + (plotHeight - barH);
-
-        const showLabel = (idx % labelStep === 0) || (idx === numDays - 1);
-        const dParts = dates[idx].split("-");
-        const shortDate = dParts.length === 3 ? `${dParts[2]}.${dParts[1]}` : dates[idx];
-
-        bars += `
-          <rect class="chart-bar" style="fill:#0ea5e9;" x="${x}" y="${y}" width="${barWidth}" height="${barH}">
-            <title>${dates[idx]}: ${val} мл</title>
-          </rect>
-          ${val > 0 && numDays <= 15 ? `<text class="chart-text" x="${x + barWidth / 2}" y="${y - 4}" font-size="8">${val}</text>` : ""}
-          ${showLabel ? `<text class="chart-text" x="${x + barWidth / 2}" y="${svgHeight - 6}" font-size="9">${shortDate}</text>` : ""}
-        `;
+      chartSvg = buildBarChartSvg({
+        vals: waterVals,
+        maxVal: maxWater,
+        colorTop: "var(--water)",
+        colorBottom: "var(--water)",
+        gradId: "gradWater",
+        unitSuffix: "",
+        valueTooltipUnit: " мл",
+        targetValue: targetWater,
+        targetLabel: `Цель: ${targetWater} мл`,
       });
-
-      chartSvg = `
-        <svg class="svg-chart" viewBox="0 0 ${svgWidth} ${svgHeight}">
-          <line x1="${paddingLeft}" y1="${targetY}" x2="${svgWidth - paddingRight}" y2="${targetY}" class="chart-target-line"></line>
-          <text x="${paddingLeft + 4}" y="${targetY - 3}" font-size="8" fill="var(--warning)">Цель: ${targetWater} мл</text>
-
-          <line x1="${paddingLeft}" y1="${paddingTop + plotHeight}" x2="${svgWidth - paddingRight}" y2="${paddingTop + plotHeight}" stroke="var(--surface-border)"></line>
-          <text class="chart-text" x="${paddingLeft - 6}" y="${paddingTop + 4}" text-anchor="end" font-size="8">${Math.round(maxWater)}</text>
-          <text class="chart-text" x="${paddingLeft - 6}" y="${paddingTop + plotHeight}" text-anchor="end" font-size="8">0</text>
-          ${bars}
-        </svg>
-      `;
 
     } else if (metric === "weight") {
       const dailyWeightDict = statsData.daily_weight || {};
@@ -2504,9 +2658,10 @@
 
       if (measuredEntries.length === 0) {
         kpiHtml = `
-          <div class="card" style="text-align:center; padding:18px;">
-            <span style="font-size:1.1rem; font-weight:600;">⚖️ Нет записей веса</span>
-            <p style="font-size:0.8rem; color:var(--hint); margin-top:6px;">За выбранный период (${numDays} дней) вес не был зафиксирован. Запишите вес на вкладке «Здоровье».</p>
+          <div class="card empty-state-box">
+            <span style="color:var(--accent);">${icon("scale", "ui-icon-lg")}</span>
+            <span class="empty-state-title">Нет записей веса</span>
+            <p class="empty-state-sub">За выбранный период (${numDays} дней) вес не был зафиксирован. Запишите вес на вкладке «Здоровье».</p>
           </div>
         `;
         chartSvg = "";
@@ -2521,16 +2676,16 @@
         const diffColor = diff < 0 ? "var(--success)" : diff > 0 ? "var(--warning)" : "var(--hint)";
 
         kpiHtml = `
-          <div style="display:grid; grid-template-columns:repeat(2, 1fr); gap:8px;">
-            <div class="card" style="align-items:center; text-align:center;">
-              <span style="font-size:0.72rem; color:var(--hint); font-weight:600;">ТЕКУЩИЙ ВЕС</span>
-              <span style="font-size:1.45rem; font-weight:700; color:var(--text);">${latestW} кг</span>
-              <span style="font-size:0.72rem; color:${diffColor}; font-weight:600;">${diffStr} за период</span>
+          <div class="kpi-grid">
+            <div class="card kpi-card">
+              <span class="kpi-label">Текущий вес</span>
+              <span class="kpi-value" style="color:var(--text);">${latestW} кг</span>
+              <span class="kpi-sub" style="color:${diffColor}; font-weight:600;">${diffStr} за период</span>
             </div>
-            <div class="card" style="align-items:center; text-align:center;">
-              <span style="font-size:0.72rem; color:var(--hint); font-weight:600;">ДИАПАЗОН ВЕСА</span>
-              <span style="font-size:1.45rem; font-weight:700; color:var(--accent);">${minW} — ${maxW}</span>
-              <span style="font-size:0.72rem; color:var(--hint);">Записей: ${measuredEntries.length}</span>
+            <div class="card kpi-card">
+              <span class="kpi-label">Диапазон веса</span>
+              <span class="kpi-value" style="color:var(--accent);">${minW} — ${maxW}</span>
+              <span class="kpi-sub">Записей: ${measuredEntries.length}</span>
             </div>
           </div>
         `;
@@ -2555,10 +2710,10 @@
         let dotsSvg = "";
         points.forEach((p) => {
           dotsSvg += `
-            <circle class="chart-point" cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="3.5">
+            <circle class="chart-point" cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="3.8">
               <title>${p.date}: ${p.weight} кг</title>
             </circle>
-            <text class="chart-text" x="${p.x.toFixed(1)}" y="${(p.y - 6).toFixed(1)}" font-size="8">${p.weight}</text>
+            <text class="chart-text" x="${p.x.toFixed(1)}" y="${(p.y - 7).toFixed(1)}" font-size="9">${p.weight}</text>
           `;
         });
 
@@ -2568,13 +2723,19 @@
             const x = paddingLeft + idx * colWidth + colWidth / 2;
             const dParts = d.split("-");
             const shortDate = dParts.length === 3 ? `${dParts[2]}.${dParts[1]}` : d;
-            xAxisLabels += `<text class="chart-text" x="${x}" y="${svgHeight - 6}" font-size="9">${shortDate}</text>`;
+            xAxisLabels += `<text class="chart-text" x="${x.toFixed(1)}" y="${svgHeight - 6}" font-size="9.5">${shortDate}</text>`;
           }
         });
 
         chartSvg = `
           <svg class="svg-chart" viewBox="0 0 ${svgWidth} ${svgHeight}">
-            <polygon class="chart-area" points="${areaStr}"></polygon>
+            <defs>
+              <linearGradient id="gradWeightArea" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.28" />
+                <stop offset="100%" stop-color="var(--accent)" stop-opacity="0" />
+              </linearGradient>
+            </defs>
+            <polygon fill="url(#gradWeightArea)" points="${areaStr}"></polygon>
             <polyline class="chart-line" points="${pointsStr}"></polyline>
             ${dotsSvg}
             <line x1="${paddingLeft}" y1="${paddingTop + plotHeight}" x2="${svgWidth - paddingRight}" y2="${paddingTop + plotHeight}" stroke="var(--surface-border)"></line>
@@ -2583,16 +2744,16 @@
         `;
 
         let historyRows = measuredEntries.slice().reverse().slice(0, 5).map((e) => `
-          <div style="display:flex; justify-content:space-between; align-items:center; padding:7px 0; border-bottom:1px solid var(--surface-border);">
-            <span style="font-weight:500; font-size:0.88rem;">${e.date}</span>
-            <span class="badge" style="font-weight:600;">${e.weight} кг</span>
+          <div class="list-row-clean">
+            <span style="font-weight:500; font-size:0.88rem;">${formatShortDate(e.date, state.bootstrap?.local_date)}</span>
+            <span class="badge">${e.weight} кг</span>
           </div>
         `).join("");
 
         detailSectionHtml = `
           <div class="card">
-            <span class="card-title">⚖️ Последние измерения веса</span>
-            <div style="display:flex; flex-direction:column;">${historyRows}</div>
+            <span class="card-title">${icon("scale")} Последние измерения веса</span>
+            <div class="stack-col-tight">${historyRows}</div>
           </div>
         `;
       }
@@ -2609,11 +2770,11 @@
 
       <!-- Metric Switcher Tabs -->
       <div class="metric-tabs">
-        <button type="button" class="metric-tab-btn ${metric === "focus" ? "active" : ""}" data-metric="focus">⏱ Фокус</button>
-        <button type="button" class="metric-tab-btn ${metric === "habits" ? "active" : ""}" data-metric="habits">🎯 Привычки</button>
-        <button type="button" class="metric-tab-btn ${metric === "calories" ? "active" : ""}" data-metric="calories">🔥 Калории</button>
-        <button type="button" class="metric-tab-btn ${metric === "water" ? "active" : ""}" data-metric="water">💧 Вода</button>
-        <button type="button" class="metric-tab-btn ${metric === "weight" ? "active" : ""}" data-metric="weight">⚖️ Вес</button>
+        <button type="button" class="metric-tab-btn ${metric === "focus" ? "active" : ""}" data-metric="focus">${icon("clock", "ui-icon-sm")} Фокус</button>
+        <button type="button" class="metric-tab-btn ${metric === "habits" ? "active" : ""}" data-metric="habits">${icon("target", "ui-icon-sm")} Привычки</button>
+        <button type="button" class="metric-tab-btn ${metric === "calories" ? "active" : ""}" data-metric="calories">${icon("flame", "ui-icon-sm")} Калории</button>
+        <button type="button" class="metric-tab-btn ${metric === "water" ? "active" : ""}" data-metric="water">${icon("droplet", "ui-icon-sm")} Вода</button>
+        <button type="button" class="metric-tab-btn ${metric === "weight" ? "active" : ""}" data-metric="weight">${icon("scale", "ui-icon-sm")} Вес</button>
       </div>
 
       <!-- KPI Summary Cards -->
@@ -2623,11 +2784,11 @@
       ${chartSvg ? `
         <div class="card">
           <span class="card-title">${
-            metric === "focus" ? "⏱ Минуты концентрации по дням" :
-            metric === "habits" ? "🎯 Выполнение привычек по дням" :
-            metric === "calories" ? "🔥 Калории относительно цели (ккал)" :
-            metric === "water" ? "💧 Выпитая вода относительно нормы (мл)" :
-            "⚖️ Динамика изменения веса (кг)"
+            metric === "focus" ? `${icon("clock")} Минуты концентрации по дням` :
+            metric === "habits" ? `${icon("target")} Выполнение привычек по дням` :
+            metric === "calories" ? `${icon("flame")} Калории относительно цели (ккал)` :
+            metric === "water" ? `${icon("droplet")} Выпитая вода относительно нормы (мл)` :
+            `${icon("scale")} Динамика изменения веса (кг)`
           }</span>
           <div class="chart-container">
             ${chartSvg}
@@ -2683,16 +2844,14 @@
     container.innerHTML = `
       <!-- Timezone & Checkin Time -->
       <div class="card">
-        <span class="card-title">⏰ Часовой пояс и напоминания</span>
+        <span class="card-title">${icon("clock")} Часовой пояс и напоминания</span>
         <div class="form-group">
           <label class="form-label">Часовой пояс (UTC)</label>
-          <div style="display:flex; gap:6px;">
-            <select class="form-input" id="set-tz-select" style="flex:1;">
-              ${Array.from({ length: 27 }, (_, i) => i - 12)
-                .map((off) => `<option value="${off}" ${off === tz ? "selected" : ""}>UTC${off >= 0 ? "+" : ""}${off}</option>`)
-                .join("")}
-            </select>
-          </div>
+          <select class="form-input" id="set-tz-select">
+            ${Array.from({ length: 27 }, (_, i) => i - 12)
+              .map((off) => `<option value="${off}" ${off === tz ? "selected" : ""}>UTC${off >= 0 ? "+" : ""}${off}</option>`)
+              .join("")}
+          </select>
         </div>
 
         <div class="form-group">
@@ -2700,72 +2859,72 @@
           <input type="time" class="form-input" id="set-checkin-time" value="${checkinTime}">
         </div>
 
-        <div class="form-group" style="padding-top:6px; border-top:1px solid var(--surface-border);">
-          <div style="display:flex; justify-content:space-between; align-items:center;">
+        <div class="form-group settings-divider">
+          <div class="settings-toggle-row">
             <label class="form-label" style="margin:0;">Утреннее напоминание о весе</label>
-            <input type="checkbox" id="set-weight-rem-toggle" ${weightRemEnabled ? "checked" : ""} style="width:18px; height:18px; accent-color:var(--accent);">
+            <input type="checkbox" id="set-weight-rem-toggle" class="toggle-checkbox" ${weightRemEnabled ? "checked" : ""}>
           </div>
-          <div id="set-weight-time-box" style="margin-top:6px; ${weightRemEnabled ? "display:block;" : "display:none;"}">
+          <div id="set-weight-time-box" class="form-group ${weightRemEnabled ? "" : "hidden"}" style="margin-top:6px;">
             <label class="form-label">Время взвешивания</label>
             <input type="time" class="form-input" id="set-weight-time" value="${weightRemTime}">
           </div>
         </div>
 
-        <button type="button" class="btn-timer-ctrl btn-primary" id="btn-save-general-settings" style="margin-top:6px;">Сохранить параметры</button>
+        <button type="button" class="btn-timer-ctrl btn-primary" id="btn-save-general-settings" style="margin-top:4px;">Сохранить параметры</button>
       </div>
 
       <!-- Nutrition & Water Goals -->
       <div class="card">
-        <span class="card-title">🎯 Цели питания и трекинга</span>
+        <span class="card-title">${icon("target")} Цели питания и трекинга</span>
         <div class="form-group">
           <label class="form-label">Дневная норма калорий (ккал)</label>
           <input type="number" class="form-input" id="set-goal-cals" value="${goals.target_calories || 2000}" min="500" max="10000">
         </div>
 
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-top:4px;">
+        <div class="settings-toggle-row" style="margin-top:2px;">
           <label class="form-label" style="margin:0;">Следить за БЖУ (белки, жиры, углеводы)</label>
-          <input type="checkbox" id="set-track-bju-toggle" ${goals.track_bju ? "checked" : ""} style="width:18px; height:18px; accent-color:var(--accent);">
+          <input type="checkbox" id="set-track-bju-toggle" class="toggle-checkbox" ${goals.track_bju ? "checked" : ""}>
         </div>
 
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-top:8px;">
+        <div class="settings-toggle-row" style="margin-top:4px;">
           <label class="form-label" style="margin:0;">Следить за водным балансом</label>
-          <input type="checkbox" id="set-track-water-toggle" ${goals.track_water ? "checked" : ""} style="width:18px; height:18px; accent-color:var(--accent);">
+          <input type="checkbox" id="set-track-water-toggle" class="toggle-checkbox" ${goals.track_water ? "checked" : ""}>
         </div>
 
-        <div class="form-group" id="set-water-target-box" style="margin-top:6px; ${goals.track_water ? "display:block;" : "display:none;"}">
+        <div class="form-group ${goals.track_water ? "" : "hidden"}" id="set-water-target-box" style="margin-top:4px;">
           <label class="form-label">Цель воды в день (мл)</label>
           <input type="number" class="form-input" id="set-goal-water" value="${water.target_ml || 2000}" min="500" max="10000" step="100">
         </div>
 
-        <button type="button" class="btn-timer-ctrl btn-primary" id="btn-save-nutrition-goals" style="margin-top:8px;">Сохранить цели</button>
+        <button type="button" class="btn-timer-ctrl btn-primary" id="btn-save-nutrition-goals" style="margin-top:4px;">Сохранить цели</button>
       </div>
 
       <!-- Notifications Mute Card -->
       <div class="card">
         <div class="card-header">
-          <span class="card-title">🔕 Уведомления</span>
+          <span class="card-title">${icon("bell")} Уведомления</span>
           <span class="badge ${isMuted ? "badge-ice" : "badge-success"}">
             ${isMuted ? "Заглушены" : "Активны"}
           </span>
         </div>
-        <div class="pill-group" style="width:100%; display:grid; grid-template-columns:repeat(4, 1fr); gap:2px;">
+        <div class="pill-group" style="width:100%; display:grid; grid-template-columns:repeat(4, 1fr); gap:3px;">
           <button type="button" class="pill-btn ${!isMuted ? "active" : ""}" data-mute="unmute">Вкл</button>
           <button type="button" class="pill-btn" data-mute="3600">1 час</button>
           <button type="button" class="pill-btn" data-mute="86400">24ч</button>
           <button type="button" class="pill-btn ${muteUntil === 2147483647 ? "active" : ""}" data-mute="forever">Всегда</button>
         </div>
-        <button type="button" class="btn-timer-ctrl" id="btn-test-notification" style="margin-top:12px; width:100%; font-size:0.82rem; background:var(--surface-hover); border:1px solid var(--surface-border); border-radius:var(--radius-md);">
-          🧪 Проверить доставку уведомлений в чат
+        <button type="button" class="btn-timer-ctrl btn-secondary" id="btn-test-notification" style="margin-top:4px;">
+          ${icon("bell", "ui-icon-sm")} Проверить доставку в чат
         </button>
       </div>
     `;
 
     document.getElementById("set-weight-rem-toggle")?.addEventListener("change", (e) => {
-      document.getElementById("set-weight-time-box").style.display = e.target.checked ? "block" : "none";
+      document.getElementById("set-weight-time-box")?.classList.toggle("hidden", !e.target.checked);
     });
 
     document.getElementById("set-track-water-toggle")?.addEventListener("change", (e) => {
-      document.getElementById("set-water-target-box").style.display = e.target.checked ? "block" : "none";
+      document.getElementById("set-water-target-box")?.classList.toggle("hidden", !e.target.checked);
     });
 
     // Save general settings
