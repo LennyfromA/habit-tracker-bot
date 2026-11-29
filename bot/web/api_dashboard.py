@@ -79,21 +79,21 @@ async def api_bootstrap(request: web.Request) -> web.Response:
 
     weekly_stats = await habits_repo.get_weekly_stats(user_id, start_date_str, local_date)
 
-    # 7. Tasks & Lists
+    # 7. User settings (needed to filter completed tasks accurately)
+    user = await users_repo.get_user(user_id)
+    show_completed_tasks = bool(user.get("show_completed_tasks", 1)) if user else True
+
+    # 8. Tasks & Lists
     task_lists = await tasks_repo.get_lists(user_id)
-    tasks_today = await tasks_repo.get_today_tasks(user_id, local_date)
-    all_active_tasks = await tasks_repo.get_all_active_tasks(user_id)
+    tasks_today = await tasks_repo.get_today_tasks(user_id, local_date, include_completed=show_completed_tasks)
     completed_tasks_7d = await tasks_repo.get_completed_tasks_in_range(user_id, start_date_str, local_date)
+    base_counts = await tasks_repo.get_task_counts(
+        user_id, local_date, include_completed=show_completed_tasks
+    )
     tasks_counts = {
-        "today_total": len(tasks_today),
-        "today_completed": sum(1 for t in tasks_today if t.get("is_completed")),
-        "overdue": sum(1 for t in tasks_today if t.get("is_overdue") and not t.get("is_completed")),
-        "all_active": len(all_active_tasks),
+        **base_counts,
         "completed_7d": len(completed_tasks_7d),
     }
-
-    # 8. Refresh user
-    user = await users_repo.get_user(user_id)
 
     data = {
         "user": user,
@@ -237,6 +237,15 @@ async def api_update_settings(request: web.Request) -> web.Response:
         elif action.isdigit() or isinstance(body["mute_action"], int):
             sec = int(body["mute_action"])
             await users_repo.mute_notifications(user_id, now_ts + sec)
+
+    # 5. Completed tasks visibility
+    if "show_completed_tasks" in body:
+        raw_val = body["show_completed_tasks"]
+        if isinstance(raw_val, str):
+            show_completed = raw_val.strip().lower() in ("1", "true", "yes", "on")
+        else:
+            show_completed = bool(raw_val)
+        await users_repo.update_show_completed_tasks(user_id, show_completed)
 
     updated_user = await users_repo.get_user(user_id)
     synced = await sync_widget_message(bot, user_id, wid=wid, fallback_view="settings")

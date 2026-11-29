@@ -307,16 +307,33 @@ async def get_task_by_id(task_id: int, user_id: int) -> Optional[Dict[str, Any]]
         return attached[0] if attached else None
 
 
-async def get_today_tasks(user_id: int, local_date: str) -> List[Dict[str, Any]]:
+async def get_today_tasks(
+    user_id: int,
+    local_date: str,
+    include_completed: bool = True,
+) -> List[Dict[str, Any]]:
     """
     Smart view 'Today' (Сегодня):
     Aggregates uncompleted tasks with due_date <= local_date (overdue + today)
-    PLUS tasks completed today (completed_at == local_date).
+    PLUS (when include_completed=True) tasks completed today (completed_at == local_date).
     Annotates each task with is_overdue: bool.
     """
     await ensure_inbox_list(user_id)
     async with get_db() as db:
-        query = """
+        if include_completed:
+            where_extra = """
+              AND (
+                (t.is_completed = 0 AND t.due_date IS NOT NULL AND t.due_date <= ?)
+                OR
+                (t.is_completed = 1 AND t.completed_at = ?)
+              )
+            """
+            params = (local_date, user_id, local_date, local_date)
+        else:
+            where_extra = " AND t.is_completed = 0 AND t.due_date IS NOT NULL AND t.due_date <= ? "
+            params = (local_date, user_id, local_date)
+
+        query = f"""
         SELECT
             t.*,
             l.name AS list_name,
@@ -328,11 +345,7 @@ async def get_today_tasks(user_id: int, local_date: str) -> List[Dict[str, Any]]
         FROM tasks t
         LEFT JOIN task_lists l ON l.id = t.list_id
         WHERE t.user_id = ?
-          AND (
-            (t.is_completed = 0 AND t.due_date IS NOT NULL AND t.due_date <= ?)
-            OR
-            (t.is_completed = 1 AND t.completed_at = ?)
-          )
+          {where_extra}
         ORDER BY
             t.is_completed ASC,
             is_overdue DESC,
@@ -340,7 +353,7 @@ async def get_today_tasks(user_id: int, local_date: str) -> List[Dict[str, Any]]
             t.due_time ASC,
             t.id ASC;
         """
-        async with db.execute(query, (local_date, user_id, local_date, local_date)) as cursor:
+        async with db.execute(query, params) as cursor:
             rows = await cursor.fetchall()
             tasks = [dict(r) for r in rows]
 
@@ -354,16 +367,23 @@ async def get_tasks_by_list(
     user_id: int,
     list_id: int,
     include_completed: bool = True,
+    local_date: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
-    """Return all tasks in a specific list."""
+    """Return all tasks in a specific list (optionally excluding completed tasks)."""
     async with get_db() as db:
         completed_filter = "" if include_completed else "AND t.is_completed = 0"
+        overdue_expr = (
+            "CASE WHEN t.is_completed = 0 AND t.due_date IS NOT NULL AND t.due_date < ? THEN 1 ELSE 0 END AS is_overdue"
+            if local_date
+            else "0 AS is_overdue"
+        )
+        params = (local_date, user_id, list_id) if local_date else (user_id, list_id)
         query = f"""
         SELECT
             t.*,
             l.name AS list_name,
             l.icon AS list_icon,
-            0 AS is_overdue
+            {overdue_expr}
         FROM tasks t
         LEFT JOIN task_lists l ON l.id = t.list_id
         WHERE t.user_id = ? AND t.list_id = ? {completed_filter}
@@ -375,35 +395,101 @@ async def get_tasks_by_list(
             t.due_time ASC,
             t.id ASC;
         """
-        async with db.execute(query, (user_id, list_id)) as cursor:
+        async with db.execute(query, params) as cursor:
             tasks = [dict(r) for r in await cursor.fetchall()]
+
+        for t in tasks:
+            t["is_overdue"] = bool(t["is_overdue"])
 
         return await _attach_subtasks(db, tasks, user_id)
 
 
-async def get_all_active_tasks(user_id: int) -> List[Dict[str, Any]]:
-    """Return all uncompleted tasks for a user."""
+async def get_all_tasks(
+    user_id: int,
+    local_date: Optional[str] = None,
+    include_completed: bool = True,
+) -> List[Dict[str, Any]]:
+    """Return all tasks for a user across all lists (with optional completed filter)."""
     async with get_db() as db:
-        query = """
+        completed_filter = "" if include_completed else "AND t.is_completed = 0"
+        overdue_expr = (
+            "CASE WHEN t.is_completed = 0 AND t.due_date IS NOT NULL AND t.due_date < ? THEN 1 ELSE 0 END AS is_overdue"
+            if local_date
+            else "0 AS is_overdue"
+        )
+        params = (local_date, user_id) if local_date else (user_id,)
+        query = f"""
         SELECT
             t.*,
             l.name AS list_name,
             l.icon AS list_icon,
-            0 AS is_overdue
+            {overdue_expr}
         FROM tasks t
         LEFT JOIN task_lists l ON l.id = t.list_id
-        WHERE t.user_id = ? AND t.is_completed = 0
+        WHERE t.user_id = ? {completed_filter}
         ORDER BY
+            t.is_completed ASC,
             (t.due_date IS NULL) ASC,
             t.due_date ASC,
             (t.due_time IS NULL) ASC,
             t.due_time ASC,
             t.id ASC;
         """
-        async with db.execute(query, (user_id,)) as cursor:
+        async with db.execute(query, params) as cursor:
             tasks = [dict(r) for r in await cursor.fetchall()]
 
+        for t in tasks:
+            t["is_overdue"] = bool(t["is_overdue"])
+
         return await _attach_subtasks(db, tasks, user_id)
+
+
+async def get_all_active_tasks(user_id: int) -> List[Dict[str, Any]]:
+    """Return all uncompleted tasks for a user."""
+    return await get_all_tasks(user_id, include_completed=False)
+
+
+async def get_task_counts(
+    user_id: int,
+    local_date: str,
+    include_completed: bool = True,
+) -> Dict[str, int]:
+    """Compute unified task badge counts across all filter views."""
+    inbox = await ensure_inbox_list(user_id)
+    async with get_db() as db:
+        today_clause = (
+            "((is_completed = 0 AND due_date IS NOT NULL AND due_date <= ?) OR (is_completed = 1 AND completed_at = ?))"
+            if include_completed
+            else "(is_completed = 0 AND due_date IS NOT NULL AND due_date <= ?)"
+        )
+        today_params = (user_id, local_date, local_date) if include_completed else (user_id, local_date)
+        async with db.execute(f"SELECT is_completed, due_date FROM tasks WHERE user_id = ? AND {today_clause};", today_params) as c:
+            today_rows = await c.fetchall()
+
+        today_total = len(today_rows)
+        today_completed = sum(1 for r in today_rows if r["is_completed"])
+        overdue = sum(1 for r in today_rows if not r["is_completed"] and r["due_date"] and r["due_date"] < local_date)
+
+        completed_sql = "" if include_completed else "AND is_completed = 0"
+        async with db.execute(f"SELECT COUNT(*) AS cnt FROM tasks WHERE user_id = ? {completed_sql};", (user_id,)) as c:
+            all_row = await c.fetchone()
+        all_visible = int(all_row["cnt"]) if all_row else 0
+
+        async with db.execute(
+            f"SELECT COUNT(*) AS cnt FROM tasks WHERE user_id = ? AND list_id = ? {completed_sql};",
+            (user_id, inbox["id"]),
+        ) as c:
+            inbox_row = await c.fetchone()
+        inbox_visible = int(inbox_row["cnt"]) if inbox_row else 0
+
+        return {
+            "today_total": today_total,
+            "today_completed": today_completed,
+            "overdue": overdue,
+            "all_active": all_visible,
+            "all_total": all_visible,
+            "inbox_total": inbox_visible,
+        }
 
 
 async def update_task(task_id: int, user_id: int, **fields) -> Optional[int]:

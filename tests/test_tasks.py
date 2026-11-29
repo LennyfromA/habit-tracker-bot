@@ -511,3 +511,127 @@ async def test_api_create_task_with_due_time(web_client: TestClient) -> None:
         },
     )
     assert r_past.status == 400
+
+
+@pytest.mark.asyncio
+async def test_show_completed_tasks_setting_and_counts(web_client: TestClient) -> None:
+    """Completed tasks filter setting and consistent counts across bootstrap, today, inbox, all, and list views."""
+    from tests.test_webapp import TEST_USER_ID, make_test_init_data
+
+    await users_repo.create_or_update_user(TEST_USER_ID, "completed_filter_tester")
+    await users_repo.update_user_timezone(TEST_USER_ID, 3)
+    headers = {"X-Telegram-Init-Data": make_test_init_data(TEST_USER_ID)}
+
+    local_now = datetime.now(timezone.utc) + timedelta(hours=3)
+    today_str = local_now.strftime("%Y-%m-%d")
+    yesterday_str = (local_now - timedelta(days=1)).strftime("%Y-%m-%d")
+    tomorrow_str = (local_now + timedelta(days=1)).strftime("%Y-%m-%d")
+
+    inbox = await tasks_repo.ensure_inbox_list(TEST_USER_ID)
+    work_list_id = await tasks_repo.create_list(TEST_USER_ID, "Работа", "💼")
+
+    # 1. Active today (Inbox)
+    t_active_today = await tasks_repo.create_task(
+        TEST_USER_ID, "Active today", list_id=inbox["id"], due_date=today_str
+    )
+    # 2. Completed today (Inbox)
+    t_done_today = await tasks_repo.create_task(
+        TEST_USER_ID, "Done today", list_id=inbox["id"], due_date=today_str
+    )
+    await tasks_repo.toggle_task_complete(t_done_today, TEST_USER_ID, today_str)
+    # 3. Completed yesterday (Inbox)
+    t_done_yest_inbox = await tasks_repo.create_task(
+        TEST_USER_ID, "Done yesterday inbox", list_id=inbox["id"], due_date=yesterday_str
+    )
+    await tasks_repo.toggle_task_complete(t_done_yest_inbox, TEST_USER_ID, yesterday_str)
+    # 4. Completed yesterday (Work list)
+    t_done_yest_work = await tasks_repo.create_task(
+        TEST_USER_ID, "Done yesterday work", list_id=work_list_id, due_date=yesterday_str
+    )
+    await tasks_repo.toggle_task_complete(t_done_yest_work, TEST_USER_ID, yesterday_str)
+    # 5. Active future (Work list)
+    t_active_work = await tasks_repo.create_task(
+        TEST_USER_ID, "Active future work", list_id=work_list_id, due_date=tomorrow_str
+    )
+
+    # Default (show_completed_tasks = 1):
+    # - Today: active today + completed today (2 total, NOT yesterday completed)
+    # - Inbox: all 3 inbox tasks (for all time)
+    # - All: all 5 tasks (for all time)
+    r_boot_on = await web_client.get("/api/bootstrap", headers=headers)
+    assert r_boot_on.status == 200
+    boot_on = (await r_boot_on.json())["data"]
+    assert boot_on["user"]["show_completed_tasks"] == 1
+    assert boot_on["tasks_counts"]["today_total"] == 2
+    assert boot_on["tasks_counts"]["today_completed"] == 1
+    assert boot_on["tasks_counts"]["all_active"] == 5
+    assert boot_on["tasks_counts"]["all_total"] == 5
+    assert boot_on["tasks_counts"]["inbox_total"] == 3
+    assert {t["id"] for t in boot_on["tasks_today"]} == {t_active_today, t_done_today}
+
+    r_today_on = await web_client.get("/api/tasks?view=today", headers=headers)
+    today_on = (await r_today_on.json())["data"]
+    assert {t["id"] for t in today_on["tasks"]} == {t_active_today, t_done_today}
+    assert today_on["counts"]["all_total"] == 5
+    assert today_on["counts"]["inbox_total"] == 3
+    assert today_on["counts"]["today_total"] == 2
+
+    r_inbox_on = await web_client.get("/api/tasks?view=inbox", headers=headers)
+    inbox_on = (await r_inbox_on.json())["data"]
+    assert {t["id"] for t in inbox_on["tasks"]} == {t_active_today, t_done_today, t_done_yest_inbox}
+    assert inbox_on["counts"]["all_total"] == 5
+
+    r_all_on = await web_client.get("/api/tasks?view=all", headers=headers)
+    all_on = (await r_all_on.json())["data"]
+    assert {t["id"] for t in all_on["tasks"]} == {
+        t_active_today, t_done_today, t_done_yest_inbox, t_done_yest_work, t_active_work
+    }
+
+    r_work_on = await web_client.get(f"/api/tasks?list_id={work_list_id}", headers=headers)
+    work_on = (await r_work_on.json())["data"]
+    assert {t["id"] for t in work_on["tasks"]} == {t_done_yest_work, t_active_work}
+
+    # Turn OFF show_completed_tasks via PATCH /api/settings
+    r_patch_off = await web_client.patch(
+        "/api/settings", headers=headers, json={"show_completed_tasks": False}
+    )
+    assert r_patch_off.status == 200
+    assert (await r_patch_off.json())["data"]["show_completed_tasks"] == 0
+
+    r_boot_off = await web_client.get("/api/bootstrap", headers=headers)
+    boot_off = (await r_boot_off.json())["data"]
+    assert boot_off["tasks_counts"]["today_total"] == 1
+    assert boot_off["tasks_counts"]["today_completed"] == 0
+    assert boot_off["tasks_counts"]["all_active"] == 2
+    assert boot_off["tasks_counts"]["all_total"] == 2
+    assert boot_off["tasks_counts"]["inbox_total"] == 1
+    assert {t["id"] for t in boot_off["tasks_today"]} == {t_active_today}
+
+    r_today_off = await web_client.get("/api/tasks?view=today", headers=headers)
+    today_off = (await r_today_off.json())["data"]
+    assert {t["id"] for t in today_off["tasks"]} == {t_active_today}
+    assert today_off["counts"]["all_total"] == 2
+    assert today_off["counts"]["inbox_total"] == 1
+
+    r_inbox_off = await web_client.get("/api/tasks?view=inbox", headers=headers)
+    inbox_off = (await r_inbox_off.json())["data"]
+    assert {t["id"] for t in inbox_off["tasks"]} == {t_active_today}
+
+    r_all_off = await web_client.get("/api/tasks?view=all", headers=headers)
+    all_off = (await r_all_off.json())["data"]
+    assert {t["id"] for t in all_off["tasks"]} == {t_active_today, t_active_work}
+
+    r_work_off = await web_client.get(f"/api/tasks?list_id={work_list_id}", headers=headers)
+    work_off = (await r_work_off.json())["data"]
+    assert {t["id"] for t in work_off["tasks"]} == {t_active_work}
+
+    # Turn back ON
+    r_patch_on = await web_client.patch(
+        "/api/settings", headers=headers, json={"show_completed_tasks": True}
+    )
+    assert r_patch_on.status == 200
+    assert (await r_patch_on.json())["data"]["show_completed_tasks"] == 1
+
+    r_all_back = await web_client.get("/api/tasks?view=all", headers=headers)
+    assert len((await r_all_back.json())["data"]["tasks"]) == 5
+

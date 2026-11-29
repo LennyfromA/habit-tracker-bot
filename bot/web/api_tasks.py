@@ -136,6 +136,8 @@ async def api_get_tasks(request: web.Request) -> web.Response:
     auth: Dict[str, Any] = request["auth"]
     user_id: int = auth["user_id"]
     local_date: str = auth["local_date"]
+    user = auth.get("user") or await users_repo.get_user(user_id)
+    show_completed = bool(user.get("show_completed_tasks", 1)) if user else True
 
     view = request.query.get("view", "today").strip().lower()
     list_id_param = request.query.get("list_id")
@@ -143,26 +145,30 @@ async def api_get_tasks(request: web.Request) -> web.Response:
     if list_id_param:
         try:
             lid = int(list_id_param)
-            tasks = await tasks_repo.get_tasks_by_list(user_id, lid)
+            tasks = await tasks_repo.get_tasks_by_list(
+                user_id, lid, include_completed=show_completed, local_date=local_date
+            )
         except ValueError:
             tasks = []
     elif view == "all":
-        tasks = await tasks_repo.get_all_active_tasks(user_id)
+        tasks = await tasks_repo.get_all_tasks(
+            user_id, local_date=local_date, include_completed=show_completed
+        )
     elif view == "inbox":
         inbox = await tasks_repo.ensure_inbox_list(user_id)
-        tasks = await tasks_repo.get_tasks_by_list(user_id, inbox["id"])
+        tasks = await tasks_repo.get_tasks_by_list(
+            user_id, inbox["id"], include_completed=show_completed, local_date=local_date
+        )
     else:
-        # Default: today view (includes overdue uncompleted + today due + today completed)
-        tasks = await tasks_repo.get_today_tasks(user_id, local_date)
+        # Default: today view (includes overdue uncompleted + today due + optionally today completed)
+        tasks = await tasks_repo.get_today_tasks(
+            user_id, local_date, include_completed=show_completed
+        )
 
     lists = await tasks_repo.get_lists(user_id)
-    today_tasks = await tasks_repo.get_today_tasks(user_id, local_date)
-
-    counts = {
-        "today_total": len(today_tasks),
-        "today_completed": sum(1 for t in today_tasks if t.get("is_completed")),
-        "overdue": sum(1 for t in today_tasks if t.get("is_overdue") and not t.get("is_completed")),
-    }
+    counts = await tasks_repo.get_task_counts(
+        user_id, local_date, include_completed=show_completed
+    )
 
     return web.json_response({
         "ok": True,

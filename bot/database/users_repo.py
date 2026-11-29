@@ -144,3 +144,11 @@ async def unmute_notifications(user_id: int) -> None:
         query = "UPDATE users SET notifications_muted_until = 0 WHERE user_id = ?;"
         await db.execute(query, (user_id,))
         await db.commit()
+
+
+async def update_show_completed_tasks(user_id: int, show_completed: bool) -> None:
+    """Enable or disable displaying completed tasks in the Tasks tab."""
+    async with get_db() as db:
+        query = "UPDATE users SET show_completed_tasks = ? WHERE user_id = ?;"
+        await db.execute(query, (1 if show_completed else 0, user_id))
+        await db.commit()

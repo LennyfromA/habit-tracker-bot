@@ -261,6 +261,16 @@
     try {
       const res = await apiFetch("/api/bootstrap");
       state.bootstrap = res.data;
+      if (res.data?.tasks_counts) {
+        state.tasksCounts = { ...(state.tasksCounts || {}), ...res.data.tasks_counts };
+      }
+      if (state.tasksFilter === "today") {
+        state.tasksData = res.data?.tasks_today || [];
+      } else if (state.activeTab === "tasks") {
+        await loadTasksData();
+      } else {
+        state.tasksData = [];
+      }
       updateHeader();
       updateFloatingFocusBar();
       renderCurrentView();
@@ -321,6 +331,13 @@
         tabs.forEach((t) => t.classList.toggle("active", t.dataset.tab === target));
         updateHeader();
         renderCurrentView();
+        if (target === "tasks" && state.tasksFilter !== "today") {
+          loadTasksData().then(() => {
+            if (state.activeTab === "tasks") {
+              renderTasksView(document.getElementById("app-view"));
+            }
+          });
+        }
       });
     });
   }
@@ -536,7 +553,10 @@
       if (res.data) {
         state.tasksData = res.data.tasks || [];
         if (res.data.counts) {
-          state.tasksCounts = res.data.counts;
+          state.tasksCounts = { ...(state.tasksCounts || {}), ...res.data.counts };
+        }
+        if (state.tasksFilter === "today" && state.bootstrap) {
+          state.bootstrap.tasks_today = state.tasksData;
         }
       }
     } catch (_) {
@@ -556,17 +576,20 @@
     const isInbox = state.tasksFilter === "inbox";
 
     const hasCustomLists = lists.some((l) => !l.is_inbox);
+    const todayCount = counts.today_total !== undefined ? counts.today_total : todayTasks.length;
+    const allCount = counts.all_total !== undefined ? counts.all_total : (counts.all_active || 0);
+    const inboxCount = counts.inbox_total;
 
     let chipsHtml = `
       <div class="task-chips-bar ${hasCustomLists ? "has-custom-lists" : ""}">
         <button type="button" class="task-chip ${isToday ? "active" : ""}" data-filter="today">
-          ${icon("calendar", "ui-icon-sm")} Сегодня <span class="task-chip-count">(${counts.today_total !== undefined ? counts.today_total : todayTasks.length})</span>
+          ${icon("calendar", "ui-icon-sm")} Сегодня <span class="task-chip-count">(${todayCount})</span>
         </button>
         <button type="button" class="task-chip ${isAll ? "active" : ""}" data-filter="all">
-          ${icon("layers", "ui-icon-sm")} Все <span class="task-chip-count">(${counts.all_active || 0})</span>
+          ${icon("layers", "ui-icon-sm")} Все <span class="task-chip-count">(${allCount})</span>
         </button>
         <button type="button" class="task-chip ${isInbox ? "active" : ""}" data-filter="inbox">
-          ${icon("inbox", "ui-icon-sm")} Входящие
+          ${icon("inbox", "ui-icon-sm")} Входящие${inboxCount !== undefined ? ` <span class="task-chip-count">(${inboxCount})</span>` : ""}
         </button>
     `;
 
@@ -2899,6 +2922,20 @@
         <button type="button" class="btn-timer-ctrl btn-primary" id="btn-save-nutrition-goals" style="margin-top:4px;">Сохранить цели</button>
       </div>
 
+      <!-- Task Display Settings Card -->
+      <div class="card">
+        <div class="card-header">
+          <span class="card-title">${icon("check")} Задачи</span>
+        </div>
+        <div class="settings-toggle-row">
+          <label class="form-label" for="set-show-completed-tasks-toggle" style="margin:0;">Показывать завершённые задачи</label>
+          <input type="checkbox" id="set-show-completed-tasks-toggle" class="toggle-checkbox" ${(user.show_completed_tasks === undefined || Boolean(user.show_completed_tasks)) ? "checked" : ""}>
+        </div>
+        <p style="font-size:0.78rem; color:var(--hint); margin:6px 0 0; line-height:1.35;">
+          Во вкладке «Сегодня» — выполненные сегодня; во «Входящих» и «Все» — за всё время.
+        </p>
+      </div>
+
       <!-- Notifications Mute Card -->
       <div class="card">
         <div class="card-header">
@@ -2921,6 +2958,29 @@
 
     document.getElementById("set-weight-rem-toggle")?.addEventListener("change", (e) => {
       document.getElementById("set-weight-time-box")?.classList.toggle("hidden", !e.target.checked);
+    });
+
+    document.getElementById("set-show-completed-tasks-toggle")?.addEventListener("change", async (e) => {
+      const toggleEl = e.target;
+      const checked = Boolean(toggleEl.checked);
+      haptic("light");
+      toggleEl.disabled = true;
+      try {
+        await apiFetch("/api/settings", {
+          method: "PATCH",
+          body: JSON.stringify({ show_completed_tasks: checked }),
+        });
+        if (state.bootstrap?.user) {
+          state.bootstrap.user.show_completed_tasks = checked ? 1 : 0;
+        }
+        state.tasksData = [];
+        await loadBootstrap();
+        showToast(checked ? "Завершённые задачи включены" : "Завершённые задачи скрыты");
+      } catch (_) {
+        toggleEl.checked = !checked;
+      } finally {
+        toggleEl.disabled = false;
+      }
     });
 
     document.getElementById("set-track-water-toggle")?.addEventListener("change", (e) => {

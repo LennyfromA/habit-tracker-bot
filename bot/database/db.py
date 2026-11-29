@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS users (
     weight_reminder_time TEXT NOT NULL DEFAULT '08:00', -- HH:MM
     last_weight_reminder_date TEXT DEFAULT NULL,
     notifications_muted_until INTEGER NOT NULL DEFAULT 0, -- Unix timestamp until which notifications are muted
+    show_completed_tasks INTEGER NOT NULL DEFAULT 1, -- 1=show completed tasks, 0=hide completed tasks
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -272,6 +273,8 @@ async def init_db(db_path: Optional[str] = None) -> None:
                 await db.execute("ALTER TABLE users ADD COLUMN last_weight_reminder_date TEXT DEFAULT NULL;")
             if "notifications_muted_until" not in cols:
                 await db.execute("ALTER TABLE users ADD COLUMN notifications_muted_until INTEGER NOT NULL DEFAULT 0;")
+            if "show_completed_tasks" not in cols:
+                await db.execute("ALTER TABLE users ADD COLUMN show_completed_tasks INTEGER NOT NULL DEFAULT 1;")
 
         # Normalize malformed weight_reminder_time (e.g. '07' or '7' -> '07:00')
         await db.execute("""
