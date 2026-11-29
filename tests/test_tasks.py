@@ -472,3 +472,42 @@ async def test_web_api_task_tracker_flow(web_client):
     r_toggle = await web_client.post(f"/api/tasks/{task_id}/toggle", headers=headers)
     assert r_toggle.status == 200
     assert (await r_toggle.json())["is_completed"] is True
+
+
+@pytest.mark.asyncio
+async def test_api_create_task_with_due_time(web_client: TestClient) -> None:
+    """Creating a task with due_date and due_time validates past times and succeeds for future times."""
+    from datetime import datetime, timedelta, timezone
+    from tests.test_webapp import TEST_USER_ID, make_test_init_data
+
+    await users_repo.create_or_update_user(TEST_USER_ID, "time_tester")
+    headers = {"X-Telegram-Init-Data": make_test_init_data(TEST_USER_ID)}
+
+    # Future date + time -> succeeds
+    future_date = (datetime.now(timezone.utc) + timedelta(days=2)).strftime("%Y-%m-%d")
+    r_ok = await web_client.post(
+        "/api/tasks",
+        headers=headers,
+        json={
+            "title": "За водой сходить",
+            "due_date": future_date,
+            "due_time": "18:30",
+        },
+    )
+    assert r_ok.status == 200
+    data_ok = (await r_ok.json())["data"]
+    assert data_ok["due_date"] == future_date
+    assert data_ok["due_time"] == "18:30"
+
+    # Past date + time -> rejected with 400
+    past_date = (datetime.now(timezone.utc) - timedelta(days=2)).strftime("%Y-%m-%d")
+    r_past = await web_client.post(
+        "/api/tasks",
+        headers=headers,
+        json={
+            "title": "Прошедшая задача",
+            "due_date": past_date,
+            "due_time": "10:00",
+        },
+    )
+    assert r_past.status == 400

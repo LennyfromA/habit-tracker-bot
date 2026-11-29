@@ -1,12 +1,12 @@
 """REST API endpoints for Task Tracker: lists, tasks, subtasks, scheduling, and chat sync."""
 
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from aiohttp import web
 
-from bot.database import tasks_repo
+from bot.database import tasks_repo, users_repo
 from bot.services.widget_launcher import sync_widget_message
 
 logger = logging.getLogger(__name__)
