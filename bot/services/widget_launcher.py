@@ -23,6 +23,7 @@ from bot.config import settings
 from bot.database import (
     habits_repo,
     nutrition_repo,
+    sleep_repo,
     tasks_repo,
     timers_repo,
     users_repo,
@@ -237,6 +238,18 @@ async def build_chat_card(
 
         if w_record:
             lines.append(f"⚖️ <b>Утренний вес:</b> <code>{w_record['weight']} кг</code>")
+
+        sleep_goals = await sleep_repo.get_sleep_goals(user_id)
+        if sleep_goals.get("track_sleep"):
+            sleep_active = await sleep_repo.get_active_sleep(user_id)
+            sleep_summary = await sleep_repo.get_daily_sleep_summary(user_id, local_date)
+            if sleep_active:
+                lines.append(f"🌙 <b>Сон:</b> спите с <code>{sleep_active['bedtime_local_hm']}</code>")
+            elif sleep_summary["total_minutes"] > 0:
+                s_h, s_m = divmod(sleep_summary["total_minutes"], 60)
+                t_h = sleep_goals.get("target_minutes", 480) / 60
+                tgt_str = f"{t_h:g}".replace(".0", "")
+                lines.append(f"🌙 <b>Сон:</b> <b>{s_h}ч {s_m:02d}м</b> / {tgt_str}ч")
 
         lines.append(f"\n🍽 Приемов пищи сегодня: <b>{len(meals)}</b>")
 

@@ -12,7 +12,7 @@ from aiogram.fsm.storage.base import BaseStorage, StorageKey
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
-from bot.database import habits_repo, nutrition_repo, tasks_repo, timers_repo, users_repo, water_repo, widgets_repo
+from bot.database import habits_repo, nutrition_repo, sleep_repo, tasks_repo, timers_repo, users_repo, water_repo, widgets_repo
 from bot.handlers.checkin import format_checkin_text
 from bot.keyboards.inline import get_checkin_dashboard_keyboard, get_habit_reminder_push_keyboard
 from bot.services.widget_launcher import is_widget_enabled, send_widget_push, sync_widget_message
@@ -301,6 +301,55 @@ async def check_weight_reminders(bot: Bot) -> None:
                 logger.warning("Failed to send weight reminder to %s: %s", user_id, e)
 
 
+async def check_sleep_reminders(bot: Bot) -> None:
+    """Trigger optional bedtime reminder if enabled and user hasn't started sleeping yet."""
+    users = await sleep_repo.get_all_users_with_sleep_reminders()
+    now_utc = datetime.now(timezone.utc)
+    now_ts = int(time.time())
+
+    for user in users:
+        muted_until = user.get("notifications_muted_until", 0) or 0
+        if muted_until > now_ts:
+            continue
+
+        user_id = user["user_id"]
+        offset = user.get("utc_offset", 3)
+        reminder_time = user.get("reminder_time", "23:00")
+        local_now = now_utc + timedelta(hours=offset)
+        local_hm = local_now.strftime("%H:%M")
+        local_date = local_now.strftime("%Y-%m-%d")
+
+        if is_time_in_window(local_hm, reminder_time, 30) and user.get("last_reminder_date") != local_date:
+            # Skip reminder if user already pressed "Went to bed"
+            if await sleep_repo.get_active_sleep(user_id):
+                await sleep_repo.update_last_sleep_reminder_date(user_id, local_date)
+                continue
+
+            try:
+                sleep_body = (
+                    "🌙 <b>Пора готовиться ко сну!</b>\n\n"
+                    "Откройте вкладку «Здоровье» и отметьте время отхода ко сну, "
+                    "чтобы отследить длительность отдыха."
+                )
+                if is_widget_enabled():
+                    await send_widget_push(
+                        bot=bot,
+                        user_id=user_id,
+                        view="health",
+                        title="🌙 Пора спать",
+                        body=sleep_body,
+                        local_date=local_date,
+                        local_weekday=local_now.isoweekday(),
+                        utc_offset=offset,
+                    )
+                else:
+                    await bot.send_message(chat_id=user_id, text=sleep_body)
+                logger.info("Sent bedtime reminder to user %s (time=%s, date=%s)", user_id, local_hm, local_date)
+                await sleep_repo.update_last_sleep_reminder_date(user_id, local_date)
+            except Exception as e:
+                logger.warning("Failed to send bedtime reminder to %s: %s", user_id, e)
+
+
 async def check_midnight_resets() -> None:
     """
     Handle midnight streak calculations and weekly freeze resets for each user's local timezone.
@@ -486,6 +535,11 @@ async def global_tick(bot: Bot, storage: Optional[BaseStorage] = None) -> None:
         await check_weight_reminders(bot)
     except Exception as e:
         logger.error("Error in weight reminders: %s", e, exc_info=True)
+
+    try:
+        await check_sleep_reminders(bot)
+    except Exception as e:
+        logger.error("Error in sleep reminders: %s", e, exc_info=True)
 
     try:
         await check_habit_reminders(bot)

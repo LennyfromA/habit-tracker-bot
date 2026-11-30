@@ -8,7 +8,7 @@ from typing import Any, Dict, List
 
 from aiohttp import web
 
-from bot.database import habits_repo, nutrition_repo, tasks_repo, timers_repo, users_repo, water_repo, weight_repo
+from bot.database import habits_repo, nutrition_repo, sleep_repo, tasks_repo, timers_repo, users_repo, water_repo, weight_repo
 from bot.handlers.timer import calculate_timer_spent_seconds
 from bot.services.widget_launcher import sync_widget_message
 
@@ -72,12 +72,19 @@ async def api_bootstrap(request: web.Request) -> web.Response:
     weight_today = await weight_repo.get_weight_for_date(user_id, local_date)
     weight_stats = await weight_repo.get_weight_stats(user_id, local_date)
 
+    # 5b. Sleep (optional tracking)
+    sleep_goals = await sleep_repo.get_sleep_goals(user_id)
+    sleep_active = await sleep_repo.get_active_sleep(user_id)
+    sleep_today_summary = await sleep_repo.get_daily_sleep_summary(user_id, local_date)
+    sleep_today_logs = await sleep_repo.get_sleep_logs_for_date(user_id, local_date)
+
     # 6. Weekly 7-day stats
     end_dt = datetime.strptime(local_date, "%Y-%m-%d")
     dates_7 = [(end_dt - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(6, -1, -1)]
     start_date_str = dates_7[0]
 
     weekly_stats = await habits_repo.get_weekly_stats(user_id, start_date_str, local_date)
+    weekly_sleep = await sleep_repo.get_weekly_sleep_stats(user_id, start_date_str, local_date)
 
     # 7. User settings (needed to filter completed tasks accurately)
     user = await users_repo.get_user(user_id)
@@ -122,6 +129,12 @@ async def api_bootstrap(request: web.Request) -> web.Response:
             "today": weight_today,
             "stats": weight_stats,
         },
+        "sleep": {
+            "goals": sleep_goals,
+            "active_session": sleep_active,
+            "summary": sleep_today_summary,
+            "logs": sleep_today_logs,
+        },
         "stats_7d": {
             "dates_7": dates_7,
             "dates": dates_7,
@@ -132,9 +145,13 @@ async def api_bootstrap(request: web.Request) -> web.Response:
             "daily_calories": await nutrition_repo.get_weekly_nutrition_stats(user_id, start_date_str, local_date),
             "daily_water": await water_repo.get_weekly_water_stats(user_id, start_date_str, local_date),
             "daily_weight": await weight_repo.get_weight_range(user_id, start_date_str, local_date),
+            "daily_sleep": weekly_sleep.get("daily_minutes", {}),
+            "daily_sleep_quality": weekly_sleep.get("daily_quality", {}),
+            "daily_sleep_recent": weekly_sleep.get("recent", []),
             "weight_stats": weight_stats,
             "nutrition_goals": nutr_goals,
             "water_target": water_tgt,
+            "sleep_goals": sleep_goals,
         },
     }
     return web.json_response({"ok": True, "data": data})
@@ -164,9 +181,11 @@ async def api_stats(request: web.Request) -> web.Response:
     daily_calories = await nutrition_repo.get_weekly_nutrition_stats(user_id, start_date_str, local_date)
     daily_water = await water_repo.get_weekly_water_stats(user_id, start_date_str, local_date)
     daily_weight = await weight_repo.get_weight_range(user_id, start_date_str, local_date)
+    weekly_sleep = await sleep_repo.get_weekly_sleep_stats(user_id, start_date_str, local_date)
     weight_stats = await weight_repo.get_weight_stats(user_id, local_date)
     nutrition_goals = await nutrition_repo.get_nutrition_goals(user_id)
     water_target = await water_repo.get_water_target(user_id)
+    sleep_goals = await sleep_repo.get_sleep_goals(user_id)
 
     return web.json_response(
         {
@@ -180,9 +199,13 @@ async def api_stats(request: web.Request) -> web.Response:
                 "daily_calories": daily_calories,
                 "daily_water": daily_water,
                 "daily_weight": daily_weight,
+                "daily_sleep": weekly_sleep.get("daily_minutes", {}),
+                "daily_sleep_quality": weekly_sleep.get("daily_quality", {}),
+                "daily_sleep_recent": weekly_sleep.get("recent", []),
                 "weight_stats": weight_stats,
                 "nutrition_goals": nutrition_goals,
                 "water_target": water_target,
+                "sleep_goals": sleep_goals,
             },
         }
     )

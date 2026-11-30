@@ -1,11 +1,12 @@
-"""REST API endpoints for Nutrition, Water, and Weight tracking."""
+"""REST API endpoints for Nutrition, Water, Weight, and Sleep tracking."""
 
 import logging
+import re
 from typing import Any, Dict, Optional
 
 from aiohttp import web
 
-from bot.database import food_repo, nutrition_repo, water_repo, weight_repo
+from bot.database import food_repo, nutrition_repo, sleep_repo, water_repo, weight_repo
 from bot.services.nutrition_parser import parse_meal_input
 from bot.services.widget_launcher import sync_widget_message
 
@@ -354,3 +355,272 @@ async def api_log_weight(request: web.Request) -> web.Response:
         synced = await sync_widget_message(bot, user_id, wid, "health")
 
     return web.json_response({"ok": True, "data": entry, "synced": synced})
+
+
+# ---------------------------------------------------------------------------
+# Optional Sleep Tracking Endpoints
+# ---------------------------------------------------------------------------
+
+def _parse_bool_flag(raw: Any) -> bool:
+    if isinstance(raw, str):
+        return raw.strip().lower() in ("1", "true", "yes", "on")
+    return bool(raw)
+
+
+def _normalize_hm(raw: Any) -> Optional[str]:
+    val = str(raw or "").strip()
+    m = re.match(r"^([0-1]?\d|2[0-3]):([0-5]\d)$", val)
+    if not m:
+        return None
+    return f"{int(m.group(1)):02d}:{m.group(2)}"
+
+
+@routes.get("/api/sleep")
+async def api_get_sleep(request: web.Request) -> web.Response:
+    """Return user's sleep goals, active bedtime session, and today's sleep logs."""
+    auth: Dict[str, Any] = request["auth"]
+    user_id: int = auth["user_id"]
+    local_date: str = auth["local_date"]
+
+    goals = await sleep_repo.get_sleep_goals(user_id)
+    active_session = await sleep_repo.get_active_sleep(user_id)
+    summary = await sleep_repo.get_daily_sleep_summary(user_id, local_date)
+    logs = await sleep_repo.get_sleep_logs_for_date(user_id, local_date)
+
+    return web.json_response({
+        "ok": True,
+        "data": {
+            "goals": goals,
+            "active_session": active_session,
+            "summary": summary,
+            "logs": logs,
+        },
+    })
+
+
+@routes.patch("/api/sleep/goals")
+async def api_update_sleep_goals(request: web.Request) -> web.Response:
+    """Update optional sleep tracking preferences (enabled, target hours, quality, reminder)."""
+    auth: Dict[str, Any] = request["auth"]
+    user_id: int = auth["user_id"]
+    wid: Optional[str] = request.get("wid")
+    bot = request.app.get("bot")
+
+    try:
+        data = await request.json()
+    except Exception:
+        return web.json_response({"ok": False, "error": "Invalid JSON body"}, status=400)
+
+    target_minutes: Optional[int] = None
+    if "target_minutes" in data and data["target_minutes"] is not None:
+        try:
+            target_minutes = int(data["target_minutes"])
+            if target_minutes < 240 or target_minutes > 840:
+                return web.json_response(
+                    {"ok": False, "error": "Цель сна должна быть от 4 до 14 часов"},
+                    status=400,
+                )
+        except (ValueError, TypeError):
+            return web.json_response({"ok": False, "error": "Некорректная цель сна"}, status=400)
+
+    reminder_time: Optional[str] = None
+    if "reminder_time" in data and data["reminder_time"] is not None:
+        reminder_time = _normalize_hm(data["reminder_time"])
+        if not reminder_time:
+            return web.json_response(
+                {"ok": False, "error": "Время напоминания должно быть в формате ЧЧ:ММ"},
+                status=400,
+            )
+
+    updated = await sleep_repo.update_sleep_goals(
+        user_id=user_id,
+        track_sleep=_parse_bool_flag(data["track_sleep"]) if "track_sleep" in data else None,
+        target_minutes=target_minutes,
+        track_quality=_parse_bool_flag(data["track_quality"]) if "track_quality" in data else None,
+        reminder_enabled=_parse_bool_flag(data["reminder_enabled"]) if "reminder_enabled" in data else None,
+        reminder_time=reminder_time,
+    )
+
+    synced = False
+    if bot:
+        synced = await sync_widget_message(bot, user_id, wid, "health")
+
+    return web.json_response({"ok": True, "data": updated, "synced": synced})
+
+
+@routes.post("/api/sleep/start")
+async def api_start_sleep(request: web.Request) -> web.Response:
+    """Start an active bedtime session recording the exact start timestamp."""
+    auth: Dict[str, Any] = request["auth"]
+    user_id: int = auth["user_id"]
+    utc_offset: int = auth["utc_offset"]
+    server_ts: int = auth["server_ts"]
+    wid: Optional[str] = request.get("wid")
+    bot = request.app.get("bot")
+
+    existing = await sleep_repo.get_active_sleep(user_id)
+    if existing:
+        return web.json_response(
+            {"ok": False, "error": "Сон уже отмечен, нажмите «Проснулся» для завершения"},
+            status=400,
+        )
+
+    session = await sleep_repo.start_sleep_session(
+        user_id=user_id,
+        bedtime_ts=server_ts,
+        utc_offset=utc_offset,
+    )
+
+    synced = False
+    if bot:
+        synced = await sync_widget_message(bot, user_id, wid, "health")
+
+    return web.json_response({"ok": True, "data": session, "synced": synced}, status=201)
+
+
+@routes.post("/api/sleep/wake")
+async def api_wake_sleep(request: web.Request) -> web.Response:
+    """Finish active bedtime session by comparing wake time against bedtime."""
+    auth: Dict[str, Any] = request["auth"]
+    user_id: int = auth["user_id"]
+    local_date: str = auth["local_date"]
+    utc_offset: int = auth["utc_offset"]
+    server_ts: int = auth["server_ts"]
+    wid: Optional[str] = request.get("wid")
+    bot = request.app.get("bot")
+
+    try:
+        data = await request.json() if request.can_read_body else {}
+        if data is None:
+            data = {}
+    except Exception:
+        data = {}
+
+    bedtime_hm = _normalize_hm(data["bedtime_hm"]) if data.get("bedtime_hm") else None
+    wake_hm = _normalize_hm(data["wake_hm"]) if data.get("wake_hm") else None
+    if (data.get("bedtime_hm") and not bedtime_hm) or (data.get("wake_hm") and not wake_hm):
+        return web.json_response({"ok": False, "error": "Неверный формат времени (ЧЧ:ММ)"}, status=400)
+
+    quality = data.get("quality")
+    if quality == "" or quality is None:
+        quality = None
+
+    try:
+        entry = await sleep_repo.finish_sleep_session(
+            user_id=user_id,
+            local_date=local_date,
+            utc_offset=utc_offset,
+            wake_ts=server_ts,
+            bedtime_hm=bedtime_hm,
+            wake_hm=wake_hm,
+            quality=quality,
+        )
+    except ValueError as exc:
+        return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+    if not entry:
+        return web.json_response({"ok": False, "error": "Активная сессия сна не найдена"}, status=404)
+
+    summary = await sleep_repo.get_daily_sleep_summary(user_id, entry["logged_date"])
+
+    synced = False
+    if bot:
+        synced = await sync_widget_message(bot, user_id, wid, "health")
+
+    return web.json_response({"ok": True, "data": entry, "summary": summary, "synced": synced})
+
+
+@routes.post("/api/sleep/cancel")
+async def api_cancel_sleep(request: web.Request) -> web.Response:
+    """Cancel an active bedtime session without logging sleep."""
+    auth: Dict[str, Any] = request["auth"]
+    user_id: int = auth["user_id"]
+    wid: Optional[str] = request.get("wid")
+    bot = request.app.get("bot")
+
+    cancelled = await sleep_repo.cancel_sleep_session(user_id)
+
+    synced = False
+    if bot:
+        synced = await sync_widget_message(bot, user_id, wid, "health")
+
+    return web.json_response({"ok": True, "cancelled": cancelled, "synced": synced})
+
+
+@routes.post("/api/sleep")
+async def api_log_sleep_manual(request: web.Request) -> web.Response:
+    """Manually log a sleep interval by bedtime and wake time."""
+    auth: Dict[str, Any] = request["auth"]
+    user_id: int = auth["user_id"]
+    local_date: str = auth["local_date"]
+    utc_offset: int = auth["utc_offset"]
+    wid: Optional[str] = request.get("wid")
+    bot = request.app.get("bot")
+
+    try:
+        data = await request.json()
+    except Exception:
+        return web.json_response({"ok": False, "error": "Invalid JSON body"}, status=400)
+
+    bedtime_hm = _normalize_hm(data.get("bedtime_hm"))
+    wake_hm = _normalize_hm(data.get("wake_hm"))
+    if not bedtime_hm or not wake_hm:
+        return web.json_response(
+            {"ok": False, "error": "Укажите время отхода ко сну и пробуждения (ЧЧ:ММ)"},
+            status=400,
+        )
+
+    quality = data.get("quality")
+    if quality == "" or quality is None:
+        quality = None
+
+    try:
+        bed_ts, wake_ts, _ = sleep_repo.compute_sleep_timestamps(
+            wake_date=local_date,
+            bedtime_hm=bedtime_hm,
+            wake_hm=wake_hm,
+            utc_offset=utc_offset,
+        )
+        entry = await sleep_repo.log_sleep_entry(
+            user_id=user_id,
+            logged_date=local_date,
+            bedtime_ts=bed_ts,
+            wake_ts=wake_ts,
+            bedtime_hm=bedtime_hm,
+            wake_hm=wake_hm,
+            quality=quality,
+        )
+    except ValueError as exc:
+        return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+    summary = await sleep_repo.get_daily_sleep_summary(user_id, local_date)
+
+    synced = False
+    if bot:
+        synced = await sync_widget_message(bot, user_id, wid, "health")
+
+    return web.json_response({"ok": True, "data": entry, "summary": summary, "synced": synced}, status=201)
+
+
+@routes.delete("/api/sleep/{sleep_id}")
+async def api_delete_sleep(request: web.Request) -> web.Response:
+    """Delete a sleep log entry with ownership check."""
+    auth: Dict[str, Any] = request["auth"]
+    user_id: int = auth["user_id"]
+    wid: Optional[str] = request.get("wid")
+    bot = request.app.get("bot")
+
+    try:
+        sleep_id = int(request.match_info["sleep_id"])
+    except (ValueError, KeyError):
+        return web.json_response({"ok": False, "error": "Invalid sleep_id"}, status=400)
+
+    deleted = await sleep_repo.delete_sleep_log(sleep_id, user_id)
+    if not deleted:
+        return web.json_response({"ok": False, "error": "Запись сна не найдена"}, status=404)
+
+    synced = False
+    if bot:
+        synced = await sync_widget_message(bot, user_id, wid, "health")
+
+    return web.json_response({"ok": True, "synced": synced})

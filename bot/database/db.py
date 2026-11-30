@@ -147,6 +147,41 @@ CREATE TABLE IF NOT EXISTS weight_logs (
     UNIQUE(user_id, logged_date)
 );
 
+CREATE TABLE IF NOT EXISTS sleep_goals (
+    user_id INTEGER PRIMARY KEY,
+    track_sleep INTEGER NOT NULL DEFAULT 0,     -- 0=disabled by default, 1=enabled
+    target_minutes INTEGER NOT NULL DEFAULT 480,-- 8 hours default
+    track_quality INTEGER NOT NULL DEFAULT 0,   -- 0=hidden/optional, 1=show optional quality selector
+    reminder_enabled INTEGER NOT NULL DEFAULT 0,-- 0=off, 1=bedtime push enabled
+    reminder_time TEXT NOT NULL DEFAULT '23:00',-- HH:MM
+    last_reminder_date TEXT DEFAULT NULL,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY(user_id) REFERENCES users(user_id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS active_sleep_sessions (
+    user_id INTEGER PRIMARY KEY,
+    bedtime_ts INTEGER NOT NULL,                -- Unix UTC epoch when sleep started
+    bedtime_local_date TEXT NOT NULL,           -- YYYY-MM-DD in user local tz
+    bedtime_local_hm TEXT NOT NULL,             -- HH:MM in user local tz
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY(user_id) REFERENCES users(user_id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS sleep_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    logged_date TEXT NOT NULL,                  -- YYYY-MM-DD (wake-up local date)
+    bedtime_ts INTEGER NOT NULL,
+    wake_ts INTEGER NOT NULL,
+    bedtime_hm TEXT NOT NULL,                   -- HH:MM local
+    wake_hm TEXT NOT NULL,                      -- HH:MM local
+    duration_minutes INTEGER NOT NULL,          -- Computed strictly from wake_ts - bedtime_ts
+    quality INTEGER DEFAULT NULL,               -- Optional 1..5 rating
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY(user_id) REFERENCES users(user_id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS food_database (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
@@ -236,6 +271,7 @@ CREATE INDEX IF NOT EXISTS idx_habit_logs_habit_date ON habit_logs(habit_id, log
 CREATE INDEX IF NOT EXISTS idx_meal_logs_user_date ON meal_logs(user_id, logged_date);
 CREATE INDEX IF NOT EXISTS idx_water_logs_user_date ON water_logs(user_id, logged_date);
 CREATE INDEX IF NOT EXISTS idx_weight_logs_user_date ON weight_logs(user_id, logged_date);
+CREATE INDEX IF NOT EXISTS idx_sleep_logs_user_date ON sleep_logs(user_id, logged_date);
 CREATE INDEX IF NOT EXISTS idx_food_name ON food_database(name);
 CREATE INDEX IF NOT EXISTS idx_food_category ON food_database(category);
 """

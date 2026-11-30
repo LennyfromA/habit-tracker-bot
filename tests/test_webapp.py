@@ -5,7 +5,7 @@ import hmac
 import json
 import time
 import urllib.parse
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 from unittest.mock import AsyncMock, MagicMock
 
@@ -16,7 +16,7 @@ from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
 from bot.config import settings
-from bot.database import habits_repo, nutrition_repo, users_repo, water_repo, weight_repo, widgets_repo
+from bot.database import habits_repo, nutrition_repo, sleep_repo, users_repo, water_repo, weight_repo, widgets_repo
 from bot.database.db import get_db, init_db
 from bot.web.auth import InitDataAuthError, validate_telegram_init_data
 from bot.web.server import create_web_app
@@ -667,3 +667,146 @@ async def test_send_widget_card_calling_conventions(mock_bot: MagicMock):
     assert sent2.message_id == 9999
     args2 = mock_bot.send_message.call_args.kwargs
     assert args2["chat_id"] == 54321
+
+
+# ===========================================================================
+# 9. Tests for Optional Sleep Tracking, Timestamp Comparison & Reminder
+# ===========================================================================
+
+async def test_sleep_tracking_lifecycle_and_stats(web_client: TestClient):
+    """Test sleep goals defaults, start/cancel/wake timestamp math, optional quality, manual entry, and stats."""
+    headers = {"X-Telegram-Init-Data": make_test_init_data(TEST_USER_ID)}
+    other_headers = {"X-Telegram-Init-Data": make_test_init_data(999111222, username="other_user")}
+
+    # 1. Disabled by default
+    boot_resp = await web_client.get("/api/bootstrap", headers=headers)
+    assert boot_resp.status == 200
+    boot_data = (await boot_resp.json())["data"]
+    assert boot_data["sleep"]["goals"]["track_sleep"] == 0
+    assert boot_data["sleep"]["goals"]["track_quality"] == 0
+    assert boot_data["sleep"]["goals"]["reminder_enabled"] == 0
+
+    # 2. Validation + enable optional tracking, quality, and bedtime reminder
+    bad_goals = await web_client.patch(
+        "/api/sleep/goals", headers=headers, json={"target_minutes": 100}
+    )
+    assert bad_goals.status == 400
+
+    bad_rem = await web_client.patch(
+        "/api/sleep/goals", headers=headers, json={"reminder_time": "25:99"}
+    )
+    assert bad_rem.status == 400
+
+    upd_goals = await web_client.patch(
+        "/api/sleep/goals",
+        headers=headers,
+        json={
+            "track_sleep": True,
+            "target_minutes": 450,
+            "track_quality": True,
+            "reminder_enabled": True,
+            "reminder_time": "23:15",
+        },
+    )
+    assert upd_goals.status == 200
+    goals_data = (await upd_goals.json())["data"]
+    assert goals_data["track_sleep"] == 1
+    assert goals_data["target_minutes"] == 450
+    assert goals_data["track_quality"] == 1
+    assert goals_data["reminder_enabled"] == 1
+    assert goals_data["reminder_time"] == "23:15"
+
+    # 3. Start active sleep session and verify duplicate guard + cancel
+    start_resp = await web_client.post("/api/sleep/start", headers=headers)
+    assert start_resp.status == 201
+    dup_resp = await web_client.post("/api/sleep/start", headers=headers)
+    assert dup_resp.status == 400
+
+    cancel_resp = await web_client.post("/api/sleep/cancel", headers=headers)
+    assert cancel_resp.status == 200
+    assert (await cancel_resp.json())["cancelled"] is True
+
+    # 4. Start + wake with overnight timestamp comparison (23:30 -> 07:15 = 465 min) and omitted quality
+    await web_client.post("/api/sleep/start", headers=headers)
+    wake_resp = await web_client.post(
+        "/api/sleep/wake",
+        headers=headers,
+        json={"bedtime_hm": "23:30", "wake_hm": "07:15", "quality": None},
+    )
+    assert wake_resp.status == 200
+    wake_json = await wake_resp.json()
+    assert wake_json["data"]["duration_minutes"] == 465
+    assert wake_json["data"]["quality"] is None
+    assert wake_json["summary"]["total_minutes"] == 465
+    sleep_id_1 = wake_json["data"]["id"]
+
+    # 5. Direct timestamp comparison without manual HM overrides (8 hours elapsed in DB)
+    eight_hours_ago = int(time.time()) - (8 * 3600)
+    await sleep_repo.start_sleep_session(TEST_USER_ID, bedtime_ts=eight_hours_ago, utc_offset=3)
+    wake_direct = await web_client.post("/api/sleep/wake", headers=headers, json={})
+    assert wake_direct.status == 200
+    direct_json = await wake_direct.json()
+    assert abs(direct_json["data"]["duration_minutes"] - 480) <= 1
+    sleep_id_2 = direct_json["data"]["id"]
+
+    # 6. Manual entry (afternoon nap) with optional quality=4, and equal time guard
+    eq_bad = await web_client.post(
+        "/api/sleep", headers=headers, json={"bedtime_hm": "08:00", "wake_hm": "08:00"}
+    )
+    assert eq_bad.status == 400
+
+    nap_resp = await web_client.post(
+        "/api/sleep",
+        headers=headers,
+        json={"bedtime_hm": "14:00", "wake_hm": "14:40", "quality": 4},
+    )
+    assert nap_resp.status == 201
+    nap_json = await nap_resp.json()
+    assert nap_json["data"]["duration_minutes"] == 40
+    assert nap_json["data"]["quality"] == 4
+
+    # 7. Stats endpoint returns sleep series & goals
+    stats_resp = await web_client.get("/api/stats?period=7", headers=headers)
+    assert stats_resp.status == 200
+    stats_data = (await stats_resp.json())["data"]
+    assert stats_data["sleep_goals"]["track_sleep"] == 1
+    assert sum(stats_data["daily_sleep"].values()) >= 465 + 480 + 40 - 1
+    assert len(stats_data["daily_sleep_recent"]) == 3
+
+    # 8. Ownership check on DELETE
+    del_other = await web_client.delete(f"/api/sleep/{sleep_id_1}", headers=other_headers)
+    assert del_other.status == 404
+    del_own = await web_client.delete(f"/api/sleep/{sleep_id_2}", headers=headers)
+    assert del_own.status == 200
+
+
+async def test_sleep_reminder_scheduler(mock_bot: MagicMock):
+    """Verify optional bedtime reminder dispatches inside window and skips if already sleeping."""
+    from bot.services.scheduler import check_sleep_reminders
+
+    await users_repo.create_or_update_user(TEST_USER_ID, "sleep_rem_user", utc_offset=3)
+    local_now = datetime.now(timezone.utc) + timedelta(hours=3)
+    hm_str = local_now.strftime("%H:%M")
+
+    await sleep_repo.update_sleep_goals(
+        user_id=TEST_USER_ID,
+        track_sleep=True,
+        reminder_enabled=True,
+        reminder_time=hm_str,
+    )
+
+    mock_bot.send_message = AsyncMock()
+    await check_sleep_reminders(mock_bot)
+    assert mock_bot.send_message.called
+
+    # Calling again same date should not duplicate
+    mock_bot.send_message.reset_mock()
+    await check_sleep_reminders(mock_bot)
+    assert not mock_bot.send_message.called
+
+    # Reset last_reminder_date, but start sleep session -> reminder should still be skipped
+    await sleep_repo.update_sleep_goals(user_id=TEST_USER_ID, reminder_time=hm_str)
+    await sleep_repo.start_sleep_session(TEST_USER_ID, utc_offset=3)
+    await check_sleep_reminders(mock_bot)
+    assert not mock_bot.send_message.called
+

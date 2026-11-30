@@ -48,6 +48,8 @@
   /* Domain Metric Accents */
   --water: #38bdf8;
   --water-soft: color-mix(in srgb, var(--water) 15%, transparent);
+  --sleep: #a78bfa;
+  --sleep-soft: color-mix(in srgb, var(--sleep) 16%, transparent);
   --calories: #f43f5e;
   --calories-end: #fb923c;
   --protein: #818cf8;
@@ -88,6 +90,7 @@ html[data-theme="light"] {
   --warning: #d97706;
   --danger: #e11d48;
   --water: #0284c7;
+  --sleep: #7c3aed;
 }
 
 * {
@@ -419,6 +422,11 @@ body.has-active-timer .app-container {
   color: var(--water);
 }
 
+.badge-sleep {
+  background-color: var(--sleep-soft);
+  color: var(--sleep);
+}
+
 /* Progress Bar */
 .progress-track {
   width: 100%;
@@ -442,6 +450,10 @@ body.has-active-timer .app-container {
 
 .progress-fill.water {
   background: linear-gradient(90deg, var(--water), #7dd3fc);
+}
+
+.progress-fill.sleep {
+  background: linear-gradient(90deg, var(--sleep), #c4b5fd);
 }
 
 /* Check-in Banner */
@@ -2235,6 +2247,110 @@ html[data-theme="light"] input[type="time"] {
   height: 18px;
   accent-color: var(--accent);
   cursor: pointer;
+}
+
+/* Optional Sleep Tracking Card */
+.sleep-active-box {
+  background: linear-gradient(135deg, var(--sleep-soft), var(--surface-inset));
+  border: 1px solid color-mix(in srgb, var(--sleep) 35%, transparent);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.sleep-actions-row {
+  display: flex;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.btn-sleep-primary {
+  flex: 1.4;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background-color: var(--sleep-soft);
+  border: 1px solid color-mix(in srgb, var(--sleep) 36%, transparent);
+  color: var(--sleep);
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: transform 130ms ease, background-color 150ms ease;
+}
+
+.btn-sleep-primary:active {
+  transform: scale(0.96);
+}
+
+.btn-sleep-secondary {
+  flex: 1;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background-color: var(--surface-inset);
+  border: 1px solid var(--surface-border);
+  color: var(--hint);
+  font-size: 0.79rem;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.sleep-form-panel {
+  background-color: var(--surface-inset);
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-md);
+  padding: 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.sleep-time-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+.sleep-duration-preview {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--sleep);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.sleep-quality-pills {
+  display: flex;
+  gap: 5px;
+}
+
+.sleep-quality-btn {
+  flex: 1;
+  padding: 6px 4px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--surface-border);
+  background-color: var(--surface);
+  color: var(--hint);
+  font-size: 0.9rem;
+  cursor: pointer;
+  transition: all 140ms ease;
+}
+
+.sleep-quality-btn.active {
+  background-color: var(--sleep-soft);
+  border-color: var(--sleep);
+  color: var(--text);
+  transform: translateY(-1px);
 }
 
 .hidden {

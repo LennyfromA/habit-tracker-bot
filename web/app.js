@@ -39,6 +39,11 @@
     quickTaskEstimate: null, // 15, 25, 45, 60
     quickTaskListId: null,
     autoOpenFocusOverlay: false,
+    // Optional sleep form state
+    sleepFormMode: null, // null | 'wake' | 'manual'
+    sleepFormBedtime: "",
+    sleepFormWake: "",
+    sleepFormQuality: null,
   };
 
   const tg = window.Telegram?.WebApp;
@@ -90,6 +95,7 @@
     target: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
     alert: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4M12 17h.01"/>',
     moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
+    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>',
   };
 
   function icon(name, cls = "ui-icon") {
@@ -118,6 +124,32 @@
     const mIdx = parseInt(parts[1], 10) - 1;
     const day = parseInt(parts[2], 10);
     return `${day} ${months[mIdx] || parts[1]}`;
+  }
+
+  function formatSleepDuration(totalMinutes) {
+    const mins = Math.max(0, Math.round(totalMinutes || 0));
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    if (h === 0) return `${m}м`;
+    return `${h}ч ${String(m).padStart(2, "0")}м`;
+  }
+
+  function getCurrentUserLocalHm() {
+    const offset = state.bootstrap?.utc_offset !== undefined ? state.bootstrap.utc_offset : 3;
+    const nowSec = Math.floor(Date.now() / 1000) + offset * 3600;
+    const d = new Date(nowSec * 1000);
+    return `${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`;
+  }
+
+  function computeSleepMinutesClient(bedtimeHm, wakeHm) {
+    if (!bedtimeHm || !wakeHm || !bedtimeHm.includes(":") || !wakeHm.includes(":")) return null;
+    const [bh, bm] = bedtimeHm.split(":").map((n) => parseInt(n, 10));
+    const [wh, wm] = wakeHm.split(":").map((n) => parseInt(n, 10));
+    if ([bh, bm, wh, wm].some((n) => isNaN(n))) return null;
+    const bedTotal = bh * 60 + bm;
+    const wakeTotal = wh * 60 + wm;
+    if (bedTotal === wakeTotal) return 0;
+    return wakeTotal > bedTotal ? wakeTotal - bedTotal : (1440 - bedTotal) + wakeTotal;
   }
 
   // Initialize WebApp
@@ -261,6 +293,7 @@
     try {
       const res = await apiFetch("/api/bootstrap");
       state.bootstrap = res.data;
+      state.statsCache = {};
       if (res.data?.tasks_counts) {
         state.tasksCounts = { ...(state.tasksCounts || {}), ...res.data.tasks_counts };
       }
@@ -1968,6 +2001,8 @@
       </div>
     `;
 
+    const sleepHtml = renderSleepCard(b);
+
     // Frequent Meals Chips
     let frequentChipsHtml = "";
     if (frequent && frequent.length > 0) {
@@ -2061,6 +2096,7 @@
 
       ${waterHtml}
       ${weightHtml}
+      ${sleepHtml}
 
       <!-- Smart Food Input Card -->
       <div class="card">
@@ -2201,8 +2237,283 @@
       } catch (_) {}
     });
 
+    // Optional Sleep Card Events
+    setupSleepCardEvents(container, b);
+
     // Food search with 220ms debounce
     setupFoodSearch(container);
+  }
+
+  function renderSleepCard(b) {
+    const sleepState = b.sleep || {};
+    const sleepGoals = sleepState.goals || {};
+    if (!sleepGoals.track_sleep) return "";
+
+    const active = sleepState.active_session;
+    const summary = sleepState.summary || {};
+    const logs = sleepState.logs || [];
+    const targetMin = sleepGoals.target_minutes || 480;
+    const targetHoursStr = String(Number((targetMin / 60).toFixed(1)));
+    const totalMin = summary.total_minutes || 0;
+    const pct = Math.min(100, Math.round((totalMin / targetMin) * 100));
+    const sleepDone = totalMin >= targetMin;
+
+    const qualityMap = { 1: "😫", 2: "😕", 3: "😐", 4: "🙂", 5: "🤩" };
+    const statusBadgeText = totalMin > 0
+      ? `${formatSleepDuration(totalMin)} / ${targetHoursStr}ч`
+      : `Цель: ${targetHoursStr}ч`;
+    const qualBadgeHtml = (sleepGoals.track_quality && summary.avg_quality !== null && summary.avg_quality !== undefined)
+      ? `<span class="badge">★ ${summary.avg_quality}/5</span>`
+      : "";
+
+    let controlsHtml = "";
+    if (state.sleepFormMode === "wake" || state.sleepFormMode === "manual") {
+      const durMins = computeSleepMinutesClient(state.sleepFormBedtime, state.sleepFormWake);
+      const durLabel = durMins === null
+        ? "Укажите время"
+        : durMins === 0
+          ? "Время начала и подъёма совпадают"
+          : `Длительность: ${formatSleepDuration(durMins)}`;
+
+      let qualityHtml = "";
+      if (sleepGoals.track_quality) {
+        qualityHtml = `
+          <div class="form-group" style="gap:4px;">
+            <label class="form-label">Качество сна (необязательно)</label>
+            <div class="sleep-quality-pills">
+              ${[1, 2, 3, 4, 5].map((q) => `
+                <button type="button" class="sleep-quality-btn ${state.sleepFormQuality === q ? "active" : ""}" data-sleep-quality="${q}" title="Оценка ${q} из 5">
+                  ${qualityMap[q]} ${q}
+                </button>
+              `).join("")}
+            </div>
+          </div>
+        `;
+      }
+
+      controlsHtml = `
+        <div class="sleep-form-panel">
+          <div class="row-between">
+            <span style="font-size:0.8rem; font-weight:600; color:var(--text);">
+              ${state.sleepFormMode === "wake" ? "Подтверждение сна (по времени)" : "Внести сон вручную"}
+            </span>
+          </div>
+          <div class="sleep-time-grid">
+            <div class="form-group" style="gap:3px;">
+              <label class="form-label" for="sleep-input-bedtime">Лёг в</label>
+              <input type="time" class="form-input" id="sleep-input-bedtime" value="${escapeHtml(state.sleepFormBedtime)}">
+            </div>
+            <div class="form-group" style="gap:3px;">
+              <label class="form-label" for="sleep-input-wake">Проснулся в</label>
+              <input type="time" class="form-input" id="sleep-input-wake" value="${escapeHtml(state.sleepFormWake)}">
+            </div>
+          </div>
+          <div class="sleep-duration-preview" id="sleep-duration-preview" style="${durMins === 0 ? "color:var(--danger);" : ""}">
+            <span>${durLabel}</span>
+          </div>
+          ${qualityHtml}
+          <div class="sleep-actions-row">
+            <button type="button" class="btn-timer-ctrl btn-primary" id="btn-sleep-save" style="flex:1.4; padding:9px;">Сохранить</button>
+            <button type="button" class="btn-timer-ctrl btn-secondary" id="btn-sleep-form-cancel" style="flex:1; padding:9px;">Отмена</button>
+          </div>
+        </div>
+      `;
+    } else if (active) {
+      controlsHtml = `
+        <div class="sleep-active-box">
+          <div style="display:flex; flex-direction:column; gap:2px;">
+            <span style="font-size:0.86rem; font-weight:600; color:var(--text);">
+              Спите с <span style="color:var(--sleep); font-variant-numeric:tabular-nums;">${escapeHtml(active.bedtime_local_hm)}</span>
+            </span>
+            <span style="font-size:0.73rem; color:var(--hint);">
+              ${escapeHtml(formatShortDate(active.bedtime_local_date, b.local_date))} · длительность посчитается по подъёму
+            </span>
+          </div>
+        </div>
+        <div class="sleep-actions-row">
+          <button type="button" class="btn-sleep-primary" id="btn-sleep-wake-open">
+            ${icon("sun", "ui-icon-sm")} Проснулся
+          </button>
+          <button type="button" class="btn-sleep-secondary" id="btn-sleep-cancel">
+            Отменить
+          </button>
+        </div>
+      `;
+    } else {
+      controlsHtml = `
+        <div class="sleep-actions-row">
+          <button type="button" class="btn-sleep-primary" id="btn-sleep-start">
+            ${icon("moon", "ui-icon-sm")} Лёг спать
+          </button>
+          <button type="button" class="btn-sleep-secondary" id="btn-sleep-manual-open">
+            ${icon("plus", "ui-icon-sm")} Внести вручную
+          </button>
+        </div>
+      `;
+    }
+
+    let logsHtml = "";
+    if (logs.length > 0) {
+      logsHtml = `
+        <div class="stack-col-tight" style="margin-top:2px;">
+          ${logs.map((s) => `
+            <div class="meal-list-item">
+              <div class="meal-title-group">
+                <span class="meal-title" style="font-variant-numeric:tabular-nums;">${escapeHtml(s.bedtime_hm)} → ${escapeHtml(s.wake_hm)} · ${formatSleepDuration(s.duration_minutes)}</span>
+                ${s.quality ? `<span class="meal-sub">${qualityMap[s.quality] || ""} Качество: ${s.quality}/5</span>` : ""}
+              </div>
+              <button type="button" class="btn-del-meal" data-del-sleep="${s.id}" title="Удалить">${icon("trash", "ui-icon-sm")}</button>
+            </div>
+          `).join("")}
+        </div>
+      `;
+    }
+
+    return `
+      <div class="card">
+        <div class="card-header">
+          <span class="card-title" style="color:var(--sleep);">${icon("moon")} <span style="color:var(--text);">Сон</span></span>
+          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+            ${qualBadgeHtml}
+            <span class="badge ${sleepDone ? "badge-success" : "badge-sleep"}">${statusBadgeText}</span>
+          </div>
+        </div>
+        <div class="progress-track">
+          <div class="progress-fill ${sleepDone ? "completed" : "sleep"}" style="width:${pct}%;"></div>
+        </div>
+        ${controlsHtml}
+        ${logsHtml}
+      </div>
+    `;
+  }
+
+  function setupSleepCardEvents(container, b) {
+    const sleepState = b.sleep || {};
+    if (!sleepState.goals?.track_sleep) return;
+
+    document.getElementById("btn-sleep-start")?.addEventListener("click", async () => {
+      haptic("medium");
+      try {
+        const res = await apiFetch("/api/sleep/start", { method: "POST" });
+        const bedHm = res.data?.bedtime_local_hm || getCurrentUserLocalHm();
+        showToast(`Спокойной ночи! Зафиксировано: ${bedHm} 🌙`);
+        await loadBootstrap();
+      } catch (_) {}
+    });
+
+    document.getElementById("btn-sleep-wake-open")?.addEventListener("click", () => {
+      haptic("light");
+      state.sleepFormMode = "wake";
+      state.sleepFormBedtime = sleepState.active_session?.bedtime_local_hm || "23:00";
+      state.sleepFormWake = getCurrentUserLocalHm();
+      state.sleepFormQuality = null;
+      renderHealthView(container);
+    });
+
+    document.getElementById("btn-sleep-manual-open")?.addEventListener("click", () => {
+      haptic("light");
+      state.sleepFormMode = "manual";
+      state.sleepFormBedtime = "23:00";
+      state.sleepFormWake = getCurrentUserLocalHm();
+      state.sleepFormQuality = null;
+      renderHealthView(container);
+    });
+
+    document.getElementById("btn-sleep-cancel")?.addEventListener("click", async () => {
+      haptic("light");
+      try {
+        await apiFetch("/api/sleep/cancel", { method: "POST" });
+        state.sleepFormMode = null;
+        showToast("Отметка сна отменена");
+        await loadBootstrap();
+      } catch (_) {}
+    });
+
+    document.getElementById("btn-sleep-form-cancel")?.addEventListener("click", () => {
+      haptic("light");
+      state.sleepFormMode = null;
+      state.sleepFormQuality = null;
+      renderHealthView(container);
+    });
+
+    const updateSleepPreview = () => {
+      const bedEl = document.getElementById("sleep-input-bedtime");
+      const wakeEl = document.getElementById("sleep-input-wake");
+      const prevEl = document.getElementById("sleep-duration-preview");
+      if (!bedEl || !wakeEl || !prevEl) return;
+      state.sleepFormBedtime = bedEl.value;
+      state.sleepFormWake = wakeEl.value;
+      const mins = computeSleepMinutesClient(bedEl.value, wakeEl.value);
+      if (mins === null) {
+        prevEl.style.color = "var(--hint)";
+        prevEl.textContent = "Укажите время";
+      } else if (mins === 0) {
+        prevEl.style.color = "var(--danger)";
+        prevEl.textContent = "Время начала и подъёма совпадают";
+      } else {
+        prevEl.style.color = "var(--sleep)";
+        prevEl.textContent = `Длительность: ${formatSleepDuration(mins)}`;
+      }
+    };
+
+    document.getElementById("sleep-input-bedtime")?.addEventListener("input", updateSleepPreview);
+    document.getElementById("sleep-input-wake")?.addEventListener("input", updateSleepPreview);
+
+    container.querySelectorAll("[data-sleep-quality]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        haptic("light");
+        const q = parseInt(btn.dataset.sleepQuality, 10);
+        state.sleepFormQuality = state.sleepFormQuality === q ? null : q;
+        container.querySelectorAll("[data-sleep-quality]").forEach((el) => {
+          el.classList.toggle("active", parseInt(el.dataset.sleepQuality, 10) === state.sleepFormQuality);
+        });
+      });
+    });
+
+    document.getElementById("btn-sleep-save")?.addEventListener("click", async () => {
+      const bedVal = document.getElementById("sleep-input-bedtime")?.value || state.sleepFormBedtime;
+      const wakeVal = document.getElementById("sleep-input-wake")?.value || state.sleepFormWake;
+      const mins = computeSleepMinutesClient(bedVal, wakeVal);
+      if (!mins || mins <= 0) {
+        showToast("Укажите корректное время отхода ко сну и пробуждения", true);
+        return;
+      }
+      haptic("medium");
+      const endpoint = state.sleepFormMode === "wake" ? "/api/sleep/wake" : "/api/sleep";
+      const payload = {
+        bedtime_hm: bedVal,
+        wake_hm: wakeVal,
+        quality: state.sleepFormQuality,
+      };
+      try {
+        const res = await apiFetch(endpoint, {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+        state.sleepFormMode = null;
+        state.sleepFormQuality = null;
+        const savedMins = res.data?.duration_minutes || mins;
+        const needWeightHint = Boolean(b.user?.weight_reminder_enabled) && !b.weight?.today;
+        showToast(
+          needWeightHint
+            ? `Сон записан (${formatSleepDuration(savedMins)})! Запишите и утренний вес ⚖️`
+            : `Сон записан: ${formatSleepDuration(savedMins)} 🌙`
+        );
+        await loadBootstrap();
+      } catch (_) {}
+    });
+
+    container.querySelectorAll("[data-del-sleep]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        haptic("light");
+        const sid = parseInt(btn.dataset.delSleep, 10);
+        try {
+          await apiFetch(`/api/sleep/${sid}`, { method: "DELETE" });
+          showToast("Запись сна удалена");
+          await loadBootstrap();
+        } catch (_) {}
+      });
+    });
   }
 
   function setupFoodSearch(container) {
@@ -2393,11 +2704,17 @@
   function renderStatsView(container) {
     updateHeader();
     const period = state.statsPeriod || 7;
-    const metric = state.statsMetric || "focus";
-
     let statsData = state.statsCache[period];
     if (!statsData && period === 7 && state.bootstrap?.stats_7d) {
       statsData = state.bootstrap.stats_7d;
+    }
+
+    const sleepGoals = statsData?.sleep_goals || state.bootstrap?.sleep?.goals || {};
+    const trackSleepStats = Boolean(sleepGoals.track_sleep);
+    let metric = state.statsMetric || "focus";
+    if (metric === "sleep" && !trackSleepStats) {
+      metric = "focus";
+      state.statsMetric = "focus";
     }
 
     if (!statsData) {
@@ -2780,6 +3097,73 @@
           </div>
         `;
       }
+    } else if (metric === "sleep" && trackSleepStats) {
+      const dailySleepDict = statsData.daily_sleep || {};
+      const dailyQualityDict = statsData.daily_sleep_quality || {};
+      const recentSleep = statsData.daily_sleep_recent || [];
+      const targetSleepMin = sleepGoals.target_minutes || 480;
+      const targetSleepHours = Number((targetSleepMin / 60).toFixed(1));
+
+      const sleepMins = dates.map((d) => (typeof dailySleepDict[d] === "number" ? dailySleepDict[d] : 0));
+      const sleepHoursVals = sleepMins.map((m) => Number((m / 60).toFixed(1)));
+      const loggedVals = sleepMins.filter((m) => m > 0);
+      const avgSleepMin = loggedVals.length > 0
+        ? Math.round(loggedVals.reduce((acc, m) => acc + m, 0) / loggedVals.length)
+        : 0;
+      const goalDays = sleepMins.filter((m) => m >= targetSleepMin).length;
+      const maxHours = Math.max(targetSleepHours + 1.5, ...sleepHoursVals, 8);
+
+      const qualVals = Object.values(dailyQualityDict).filter((q) => typeof q === "number");
+      const avgQualityStr = qualVals.length > 0
+        ? ` · ★ ${(qualVals.reduce((a, b) => a + b, 0) / qualVals.length).toFixed(1)}/5`
+        : "";
+
+      kpiHtml = `
+        <div class="kpi-grid">
+          <div class="card kpi-card">
+            <span class="kpi-label">Средний сон</span>
+            <span class="kpi-value" style="color:var(--sleep);">${avgSleepMin > 0 ? formatSleepDuration(avgSleepMin) : "0м"}</span>
+            <span class="kpi-sub">Цель: ${targetSleepHours}ч${avgQualityStr}</span>
+          </div>
+          <div class="card kpi-card">
+            <span class="kpi-label">В норме</span>
+            <span class="kpi-value" style="color:var(--success);">${goalDays} дн.</span>
+            <span class="kpi-sub">Записей: ${loggedVals.length} из ${numDays}</span>
+          </div>
+        </div>
+      `;
+
+      chartSvg = buildBarChartSvg({
+        vals: sleepHoursVals,
+        maxVal: maxHours,
+        colorTop: "var(--sleep)",
+        colorBottom: "var(--sleep)",
+        gradId: "gradSleep",
+        unitSuffix: "ч",
+        valueTooltipUnit: " ч",
+        targetValue: targetSleepHours,
+        targetLabel: `Цель: ${targetSleepHours}ч`,
+      });
+
+      const qualIcons = { 1: "😫", 2: "😕", 3: "😐", 4: "🙂", 5: "🤩" };
+      const recentRows = recentSleep.length === 0
+        ? `<div class="empty-state-box" style="padding:14px 0;"><span class="empty-state-sub">Нет записей сна за период (${numDays} дней)</span></div>`
+        : recentSleep.slice(0, 6).map((s) => `
+            <div class="list-row-clean">
+              <div style="display:flex; flex-direction:column; gap:2px;">
+                <span style="font-weight:500; font-size:0.86rem;">${formatShortDate(s.logged_date, state.bootstrap?.local_date)}</span>
+                <span style="font-size:0.74rem; color:var(--hint); font-variant-numeric:tabular-nums;">${escapeHtml(s.bedtime_hm)} → ${escapeHtml(s.wake_hm)}</span>
+              </div>
+              <span class="badge badge-sleep">${formatSleepDuration(s.duration_minutes)}${s.quality ? ` · ${qualIcons[s.quality] || ""}` : ""}</span>
+            </div>
+          `).join("");
+
+      detailSectionHtml = `
+        <div class="card">
+          <span class="card-title">${icon("moon")} Последние записи сна</span>
+          <div class="stack-col-tight">${recentRows}</div>
+        </div>
+      `;
     }
 
     container.innerHTML = `
@@ -2798,6 +3182,7 @@
         <button type="button" class="metric-tab-btn ${metric === "calories" ? "active" : ""}" data-metric="calories">${icon("flame", "ui-icon-sm")} Калории</button>
         <button type="button" class="metric-tab-btn ${metric === "water" ? "active" : ""}" data-metric="water">${icon("droplet", "ui-icon-sm")} Вода</button>
         <button type="button" class="metric-tab-btn ${metric === "weight" ? "active" : ""}" data-metric="weight">${icon("scale", "ui-icon-sm")} Вес</button>
+        ${trackSleepStats ? `<button type="button" class="metric-tab-btn ${metric === "sleep" ? "active" : ""}" data-metric="sleep">${icon("moon", "ui-icon-sm")} Сон</button>` : ""}
       </div>
 
       <!-- KPI Summary Cards -->
@@ -2811,6 +3196,7 @@
             metric === "habits" ? `${icon("target")} Выполнение привычек по дням` :
             metric === "calories" ? `${icon("flame")} Калории относительно цели (ккал)` :
             metric === "water" ? `${icon("droplet")} Выпитая вода относительно нормы (мл)` :
+            metric === "sleep" ? `${icon("moon")} Длительность сна (часы)` :
             `${icon("scale")} Динамика изменения веса (кг)`
           }</span>
           <div class="chart-container">
@@ -2855,6 +3241,12 @@
     const user = state.bootstrap?.user || {};
     const goals = state.bootstrap?.nutrition?.goals || {};
     const water = state.bootstrap?.water || {};
+    const sleepGoals = state.bootstrap?.sleep?.goals || {};
+    const trackSleep = Boolean(sleepGoals.track_sleep);
+    const sleepTargetHours = Number(((sleepGoals.target_minutes || 480) / 60).toFixed(1));
+    const trackSleepQuality = Boolean(sleepGoals.track_quality);
+    const sleepRemEnabled = Boolean(sleepGoals.reminder_enabled);
+    const sleepRemTime = sleepGoals.reminder_time || "23:00";
 
     const tz = user.utc_offset !== undefined ? user.utc_offset : 3;
     const checkinTime = user.checkin_time || "21:00";
@@ -2920,6 +3312,36 @@
         </div>
 
         <button type="button" class="btn-timer-ctrl btn-primary" id="btn-save-nutrition-goals" style="margin-top:4px;">Сохранить цели</button>
+      </div>
+
+      <!-- Optional Sleep Tracking Card -->
+      <div class="card">
+        <div class="card-header">
+          <span class="card-title" style="color:var(--sleep);">${icon("moon")} <span style="color:var(--text);">Отслеживание сна</span></span>
+        </div>
+        <div class="settings-toggle-row">
+          <label class="form-label" for="set-track-sleep-toggle" style="margin:0;">Следить за сном во вкладке «Здоровье»</label>
+          <input type="checkbox" id="set-track-sleep-toggle" class="toggle-checkbox" ${trackSleep ? "checked" : ""}>
+        </div>
+        <div id="set-sleep-options-box" class="form-group settings-divider ${trackSleep ? "" : "hidden"}" style="margin-top:6px;">
+          <div class="form-group">
+            <label class="form-label" for="set-sleep-target-hours">Цель сна (часов в сутки)</label>
+            <input type="number" class="form-input" id="set-sleep-target-hours" value="${sleepTargetHours}" min="4" max="14" step="0.5">
+          </div>
+          <div class="settings-toggle-row">
+            <label class="form-label" for="set-track-sleep-quality-toggle" style="margin:0;">Оценивать качество сна (необязательно)</label>
+            <input type="checkbox" id="set-track-sleep-quality-toggle" class="toggle-checkbox" ${trackSleepQuality ? "checked" : ""}>
+          </div>
+          <div class="settings-toggle-row" style="margin-top:2px;">
+            <label class="form-label" for="set-sleep-rem-toggle" style="margin:0;">Напоминание ко сну</label>
+            <input type="checkbox" id="set-sleep-rem-toggle" class="toggle-checkbox" ${sleepRemEnabled ? "checked" : ""}>
+          </div>
+          <div id="set-sleep-rem-time-box" class="form-group ${sleepRemEnabled ? "" : "hidden"}" style="margin-top:4px;">
+            <label class="form-label" for="set-sleep-rem-time">Время напоминания ко сну</label>
+            <input type="time" class="form-input" id="set-sleep-rem-time" value="${sleepRemTime}">
+          </div>
+          <button type="button" class="btn-timer-ctrl btn-primary" id="btn-save-sleep-settings" style="margin-top:4px;">Сохранить настройки сна</button>
+        </div>
       </div>
 
       <!-- Task Display Settings Card -->
@@ -3029,6 +3451,79 @@
           }),
         });
         showToast("Цели обновлены! 🎯");
+        await loadBootstrap();
+      } catch (_) {}
+    });
+
+    // Optional Sleep settings toggles & save
+    document.getElementById("set-track-sleep-toggle")?.addEventListener("change", async (e) => {
+      const toggleEl = e.target;
+      const checked = Boolean(toggleEl.checked);
+      haptic("light");
+      document.getElementById("set-sleep-options-box")?.classList.toggle("hidden", !checked);
+      toggleEl.disabled = true;
+      try {
+        await apiFetch("/api/sleep/goals", {
+          method: "PATCH",
+          body: JSON.stringify({ track_sleep: checked }),
+        });
+        showToast(checked ? "Трекинг сна включён 🌙" : "Трекинг сна отключён");
+        await loadBootstrap();
+      } catch (_) {
+        toggleEl.checked = !checked;
+        document.getElementById("set-sleep-options-box")?.classList.toggle("hidden", checked);
+      } finally {
+        toggleEl.disabled = false;
+      }
+    });
+
+    document.getElementById("set-track-sleep-quality-toggle")?.addEventListener("change", async (e) => {
+      const toggleEl = e.target;
+      const checked = Boolean(toggleEl.checked);
+      haptic("light");
+      toggleEl.disabled = true;
+      try {
+        await apiFetch("/api/sleep/goals", {
+          method: "PATCH",
+          body: JSON.stringify({ track_quality: checked }),
+        });
+        showToast(checked ? "Оценка качества сна включена" : "Оценка качества сна скрыта");
+        await loadBootstrap();
+      } catch (_) {
+        toggleEl.checked = !checked;
+      } finally {
+        toggleEl.disabled = false;
+      }
+    });
+
+    document.getElementById("set-sleep-rem-toggle")?.addEventListener("change", (e) => {
+      document.getElementById("set-sleep-rem-time-box")?.classList.toggle("hidden", !e.target.checked);
+    });
+
+    document.getElementById("btn-save-sleep-settings")?.addEventListener("click", async () => {
+      const hoursVal = parseFloat(String(document.getElementById("set-sleep-target-hours")?.value || "8").replace(",", "."));
+      if (isNaN(hoursVal) || hoursVal < 4 || hoursVal > 14) {
+        showToast("Укажите цель сна от 4 до 14 часов", true);
+        return;
+      }
+      haptic("medium");
+      const trackSleepChecked = Boolean(document.getElementById("set-track-sleep-toggle")?.checked);
+      const trackQualityChecked = Boolean(document.getElementById("set-track-sleep-quality-toggle")?.checked);
+      const remEnabled = Boolean(document.getElementById("set-sleep-rem-toggle")?.checked);
+      const remTime = document.getElementById("set-sleep-rem-time")?.value || "23:00";
+
+      try {
+        await apiFetch("/api/sleep/goals", {
+          method: "PATCH",
+          body: JSON.stringify({
+            track_sleep: trackSleepChecked,
+            target_minutes: Math.round(hoursVal * 60),
+            track_quality: trackQualityChecked,
+            reminder_enabled: remEnabled,
+            reminder_time: remTime,
+          }),
+        });
+        showToast("Настройки сна сохранены! 🌙");
         await loadBootstrap();
       } catch (_) {}
     });
